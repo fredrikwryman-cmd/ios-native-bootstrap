@@ -28,5 +28,9 @@ jobs:
         env:
           DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
         run: bash scripts/test-note-policy.sh
+      - name: Check native notes API contract (offline)
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+        run: bash scripts/test-native-notes-api.sh
       - name: Build, sign and upload
         run: bash scripts/distribute.sh
