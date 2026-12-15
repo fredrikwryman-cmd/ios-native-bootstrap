@@ -12,6 +12,8 @@ func response(_ req: URLRequest, _ status: Int, _ data: Data, url: URL? = nil) -
 @main
 struct APIContractTests {
     static func main() async throws {
+        guard CommandLine.arguments.count == 2 else { throw ContractFailure(name: "fixture path") }
+        let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let id = Data(repeating: 42, count: 16)
         let expiry = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600))
         let valid = try JSONSerialization.data(withJSONObject: ["id": RabbitV1.b64(id), "expires_at": expiry])
@@ -25,6 +27,7 @@ struct APIContractTests {
                 try expect(req.url?.absoluteString == "https://rabbitnotes.se/api/v1/notes" && req.httpMethod == "POST", "fixed create endpoint")
                 try expect(req.value(forHTTPHeaderField: "Origin") == "https://rabbitnotes.se" &&
                            req.value(forHTTPHeaderField: "Content-Type") == "application/json", "request headers")
+                try req.httpBody!.write(to: folder.appendingPathComponent("notes-\(index).json"))
                 posted = try JSONSerialization.jsonObject(with: req.httpBody!) as! [String: Any]
                 try expect(Set(posted.keys) == Set(["v","iv","ct","vh","rh","ttl"]), "only encrypted protocol fields")
                 try expect(posted["v"] as? Int == 1 && posted["ttl"] as? String == ttl.rawValue, "protocol version and TTL")
@@ -44,6 +47,7 @@ struct APIContractTests {
             try expect(posted["vh"] as? String == RabbitV1.b64(try RabbitV1.hash(auth.t)), "read verifier")
             try expect(posted["rh"] as? String == RabbitV1.b64(try RabbitV1.hash(revoke.key)), "revoke verifier")
             try await NativeNotesAPI.revoke(note.revokeFragment) { req in
+                try req.httpBody!.write(to: folder.appendingPathComponent("revoke-\(index).json"))
                 let body = try JSONSerialization.jsonObject(with: req.httpBody!) as! [String: Any]
                 try expect(req.url?.absoluteString == "https://rabbitnotes.se/api/v1/revoke" && req.httpMethod == "POST", "fixed revoke endpoint")
                 try expect(Set(body.keys) == Set(["v","id","r"]) && body["id"] as? String == RabbitV1.b64(id) &&
@@ -60,7 +64,7 @@ struct APIContractTests {
                 throw ContractFailure(name: "accepted non-201")
             } catch let error as NotesAPIError {
                 switch (status,error) {
-                case (400,.rejected),(403,.rejected),(429,.rejected),(500,.unconfirmed),(503,.unconfirmed),(302,.unconfirmed),(200,.unconfirmed): break
+                case (400,.rejected(400)),(403,.rejected(403)),(429,.rejected(429)),(500,.unconfirmed),(503,.unconfirmed),(302,.unconfirmed),(200,.unconfirmed): break
                 default: throw ContractFailure(name: "wrong status classification")
                 }
                 try expect(calls == 1, "non-201 \(status) rejected without app retry")
