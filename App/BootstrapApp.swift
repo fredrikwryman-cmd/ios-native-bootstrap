@@ -15,11 +15,13 @@ struct ContentView: View {
             Text("Native Bootstrap").font(.largeTitle.bold())
             Text("Version \(info("CFBundleShortVersionString")) · Build \(info("CFBundleVersion"))")
             Text("Native SwiftUI")
+            Text("Uppdatering verifierad").font(.headline).foregroundStyle(.orange)
             Text("Commit: \(info("SourceCommit"))").font(.caption.monospaced()).textSelection(.enabled)
             Text("Xcode: \(info("BuildXcode"))").font(.caption.monospaced())
             Button("Testa") { tested = true }.buttonStyle(.borderedProminent)
             if tested { Text("Interaktion fungerar.").accessibilityIdentifier("test-result") }
         }
         .padding(24)
+        .tint(.orange)
     }
 }
