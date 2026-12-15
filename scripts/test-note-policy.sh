@@ -59,3 +59,16 @@ check(!NoteLinkPolicy.allowsNavigation(valid, initial: creator, reading: false),
 check(!NoteLinkPolicy.allowsNavigation(URL(string: "https://rabbitnotes.se/r")!, initial: creator, reading: false), "creator rejects revoke route")
 SWIFT
 swift "$temp/main.swift"
+python3 - <<'PY'
+import base64, json, pathlib
+for lang in ('SV', 'EN'):
+    folder = pathlib.Path('App/Assets.xcassets') / ('RabbitNotesPreview' + lang + '.dataset')
+    catalog = json.loads((folder / 'Contents.json').read_text())
+    assert catalog['data'][0]['filename'] == 'previews.json'
+    entries = json.loads((folder / 'previews.json').read_text())
+    assert set(entries) == set(map(str, range(6)))
+    for n, value in entries.items():
+        data = base64.b64decode(value, validate=True)
+        assert data.startswith(b'\xff\xd8\xff') and data.endswith(b'\xff\xd9'), (lang, n)
+        print(f'PASS: offline artwork {lang} {n}')
+PY
