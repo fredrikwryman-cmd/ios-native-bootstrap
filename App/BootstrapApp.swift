@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import Foundation
+import UIKit
 
 @main
 struct BootstrapApp: App {
@@ -53,12 +54,92 @@ enum NoteLinkPolicy {
 }
 // END NOTE LINK POLICY
 
+// All preview artwork is bundled from Rabbit/Notes; never fetch the reader URL for a preview.
+struct NotePreview {
+    let language: String
+    let imageNumber: String
+    let host: String
+
+    init(url: URL) {
+        let c = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        language = c?.percentEncodedPath.hasPrefix("/en/") == true ? "en" : "sv"
+        imageNumber = c?.queryItems?.first(where: { $0.name == "b" })?.value ?? "0"
+        host = c?.host ?? "rabbitnotes.se"
+    }
+
+    var title: String {
+        language == "en" ? "You have received an encrypted message" : "Du har fått ett krypterat meddelande"
+    }
+}
+
+enum NotePreviewArtwork {
+    private static let swedish = load("RabbitNotesPreviewSV")
+    private static let english = load("RabbitNotesPreviewEN")
+
+    private static func load(_ name: String) -> [String: UIImage] {
+        guard let asset = NSDataAsset(name: name),
+              let entries = try? JSONDecoder().decode([String: String].self, from: asset.data) else { return [:] }
+        return entries.compactMapValues { encoded in
+            guard let data = Data(base64Encoded: encoded) else { return nil }
+            return UIImage(data: data)
+        }
+    }
+
+    static func image(for preview: NotePreview) -> UIImage? {
+        let images = preview.language == "en" ? english : swedish
+        return images[preview.imageNumber]
+    }
+}
+
+struct NotePreviewCard: View {
+    let preview: NotePreview
+    let attempted: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let artwork = NotePreviewArtwork.image(for: preview) {
+                Image(uiImage: artwork)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityHidden(true)
+            } else {
+                Text("Förhandsbild saknas")
+                    .font(.caption)
+                    .frame(maxWidth: .infinity, minHeight: 88)
+                    .background(Color(red: 0.95, green: 0.94, blue: 0.91))
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(preview.title)
+                    .font(.headline)
+                    .foregroundStyle(Color.black)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(preview.host)
+                    .font(.subheadline)
+                    .foregroundStyle(Color(white: 0.38))
+                if attempted {
+                    Label("Öppningsförsök gjort", systemImage: "lock")
+                        .font(.caption)
+                        .foregroundStyle(Color(white: 0.38))
+                }
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(red: 0.90, green: 0.89, blue: 0.85))
+        }
+        .frame(maxWidth: 320)
+        .clipShape(RoundedRectangle(cornerRadius: 19))
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct ChatMessage: Identifiable {
     let id = UUID()
     enum Body {
         case text(String)
         case note(URL)
-        case attemptedNote
+        case attemptedNote(NotePreview)
     }
     var body: Body
     let outgoing: Bool
@@ -224,20 +305,23 @@ struct PrototypeChat: View {
                     pendingNote = message.id
                     showConfirmation = true
                 } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("Rabbit/Notes", systemImage: "doc.text")
-                            .font(.headline)
-                        Text(isAttempted(message) ? "Öppningsförsök gjort" : "Engångsanteckning · Tryck för att öppna")
-                            .font(.caption)
+                    if let preview = notePreview(message) {
+                        NotePreviewCard(preview: preview, attempted: isAttempted(message))
                     }
-                    .padding(14)
-                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
                 }
                 .buttonStyle(.plain)
                 .disabled(isAttempted(message))
                 .accessibilityIdentifier("note-card")
             }
             if !message.outgoing { Spacer(minLength: 45) }
+        }
+    }
+
+    private func notePreview(_ message: ChatMessage) -> NotePreview? {
+        switch message.body {
+        case .note(let url): return NotePreview(url: url)
+        case .attemptedNote(let preview): return preview
+        case .text: return nil
         }
     }
 
@@ -252,7 +336,7 @@ struct PrototypeChat: View {
               let i = messages.firstIndex(where: { $0.id == id }),
               case .note(let url) = messages[i].body else { return }
         // Mark attempted, not consumed: the server outcome is unknown.
-        messages[i].body = .attemptedNote
+        messages[i].body = .attemptedNote(NotePreview(url: url))
         sheet = .read(id, url)
     }
 }
