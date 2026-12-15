@@ -43,13 +43,15 @@ struct NativeNoteReader: View {
                                 .font(.footnote).foregroundStyle(.secondary)
                         case .opened:
                             Label("Öppnad", systemImage: "checkmark.seal")
-                            Text(plaintext)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(16)
-                                .background(.background, in: RoundedRectangle(cornerRadius: 12))
-                                .textSelection(.disabled)
-                                .privacySensitive()
-                                .accessibilityIdentifier("note-plaintext")
+                            if scenePhase == .active {
+                                Text(verbatim: plaintext)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(16)
+                                    .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 12))
+                                    .textSelection(.disabled)
+                                    .privacySensitive()
+                                    .accessibilityIdentifier("note-plaintext")
+                            }
                             Text("Kan inte öppnas igen. Innehållet försvinner när du stänger vyn.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         case .terminal(let message):
