@@ -8,11 +8,11 @@ struct BootstrapApp: App {
 }
 
 // BEGIN NOTE LINK POLICY
-// Only explicit HTTPS note links with a fragment, never a query or credentials.
+// Only explicit HTTPS note links; allow the public Rabbit/Notes image selector b=1...5.
 enum NoteLinkPolicy {
     static let hosts: Set<String> = ["rabbitnotes.se", "rabbitnotes.onrender.com"]
-    static let readerPaths: Set<String> = ["/n", "/n.html"]
-    static let creatorPaths: Set<String> = ["/", "/index.html", "/app", "/app.html", "/create", "/create.html"]
+    static let readerPaths: Set<String> = ["/n", "/n.html", "/sv/n", "/en/n"]
+    static let creatorPaths: Set<String> = ["/", "/index.html", "/app", "/app.html", "/create", "/create.html", "/sv", "/en", "/sv/", "/en/", "/sv/app", "/en/app", "/sv/create", "/en/create"]
 
     static func components(_ raw: String) -> URLComponents? {
         guard !raw.isEmpty,
@@ -22,8 +22,11 @@ enum NoteLinkPolicy {
               let c = URLComponents(string: raw),
               c.scheme?.lowercased() == "https",
               let host = c.host?.lowercased(), hosts.contains(host),
-              c.user == nil, c.password == nil, c.port == nil,
-              c.percentEncodedQuery == nil else { return nil }
+              c.user == nil, c.password == nil, c.port == nil else { return nil }
+        if let query = c.percentEncodedQuery {
+            guard readerPaths.contains(c.percentEncodedPath),
+                  ["b=1", "b=2", "b=3", "b=4", "b=5"].contains(query) else { return nil }
+        }
         return c
     }
 
@@ -39,7 +42,8 @@ enum NoteLinkPolicy {
               let start = components(initial.absoluteString),
               c.host?.lowercased() == start.host?.lowercased() else { return false }
         if reading {
-            return readerPaths.contains(c.percentEncodedPath)
+            return c.percentEncodedPath == start.percentEncodedPath
+                && c.percentEncodedQuery == start.percentEncodedQuery
                 && c.percentEncodedFragment == start.percentEncodedFragment
                 && !(c.percentEncodedFragment ?? "").isEmpty
         }
@@ -118,7 +122,7 @@ struct PrototypeChat: View {
                         }
                     }
                     .accessibilityIdentifier("message-list")
-                    .overlay(alignment: .bottomTrailing) {
+                    .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
                         Button {
                             withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
                         } label: {
@@ -188,7 +192,11 @@ struct PrototypeChat: View {
                 guard canSend else { return }
                 let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                 draft = ""
-                messages.append(ChatMessage(body: .text(text), outgoing: true))
+                if let url = NoteLinkPolicy.readerURL(text) {
+                    messages.append(ChatMessage(body: .note(url), outgoing: true))
+                } else {
+                    messages.append(ChatMessage(body: .text(text), outgoing: true))
+                }
             } label: {
                 Image(systemName: "arrow.up.circle.fill")
                     .font(.system(size: 32))
@@ -387,7 +395,7 @@ struct IsolatedNoteWebView: UIViewRepresentable {
                   let c = NoteLinkPolicy.components(url.absoluteString),
                   let start = NoteLinkPolicy.components(initial.absoluteString),
                   c.host?.lowercased() == start.host?.lowercased(),
-                  (reading ? NoteLinkPolicy.readerPaths : NoteLinkPolicy.creatorPaths).contains(c.percentEncodedPath),
+                  (reading ? (c.percentEncodedPath == start.percentEncodedPath && c.percentEncodedQuery == start.percentEncodedQuery && (c.percentEncodedFragment == nil || c.percentEncodedFragment == start.percentEncodedFragment)) : NoteLinkPolicy.creatorPaths.contains(c.percentEncodedPath)),
                   response.canShowMIMEType else {
                 decisionHandler(.cancel)
                 onPhase(.blocked)
