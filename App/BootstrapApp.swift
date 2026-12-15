@@ -1,5 +1,4 @@
 import SwiftUI
-import WebKit
 import Foundation
 import UIKit
 
@@ -95,6 +94,8 @@ struct NotePreviewCard: View {
     let preview: NotePreview
     let attempted: Bool
     var revoked = false
+    var opened = false
+    var unavailable = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -118,8 +119,8 @@ struct NotePreviewCard: View {
                 Text(preview.host)
                     .font(.subheadline)
                     .foregroundStyle(Color(white: 0.38))
-                if attempted || revoked {
-                    Label(revoked ? "Återkallelse bekräftad (villkorad)" : "Öppningsförsök gjort", systemImage: "lock")
+                if attempted || revoked || opened || unavailable {
+                    Label(revoked ? "Återkallelse bekräftad (villkorad)" : opened ? "Öppnad" : unavailable ? "Otillgänglig" : "Öppning ej bekräftad", systemImage: "lock")
                         .font(.caption)
                         .foregroundStyle(Color(white: 0.38))
                 }
@@ -142,6 +143,8 @@ struct ChatMessage: Identifiable {
         case note(URL)
         case attemptedNote(NotePreview)
         case revokedNote(NotePreview)
+        case openedNote(NotePreview)
+        case unavailableNote(NotePreview)
     }
     var body: Body
     let outgoing: Bool
@@ -170,8 +173,6 @@ struct PrototypeChat: View {
     @State private var uncertainCreate = false
     @State private var revokeKeys: [UUID: String] = [:]
     @State private var sheet: PrototypeSheet?
-    @State private var pendingNote: UUID?
-    @State private var showConfirmation = false
     @FocusState private var composerFocused: Bool
 
     private var version: String {
@@ -201,7 +202,8 @@ struct PrototypeChat: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                     }
-                    .defaultScrollAnchor(.bottom)
+                    .defaultScrollAnchor(.bottom, for: .initialOffset)
+                    .defaultScrollAnchor(.bottom, for: .alignment)
                     .scrollDismissesKeyboard(.interactively)
                     .onChange(of: messages.count) { _, _ in
                         withAnimation(.easeOut(duration: 0.18)) {
@@ -244,15 +246,11 @@ struct PrototypeChat: View {
         }
         .sheet(item: $sheet) { route in
             switch route {
-            case .read(_, let url):
-                NoteBrowser(url: url, reading: true)
+            case .read(let id, let url):
+                NativeNoteReader(url: url) { outcome in
+                    recordReaderOutcome(id, outcome: outcome)
+                }
             }
-        }
-        .confirmationDialog("Öppna engångsanteckning?", isPresented: $showConfirmation, titleVisibility: .visible) {
-            Button("Öppna en gång", role: .destructive) { openPendingNote() }
-            Button("Avbryt", role: .cancel) { pendingNote = nil }
-        } message: {
-            Text("Anteckningen kan förbrukas när den öppnas. Ingen automatisk förhandsvisning görs.")
         }
     }
 
@@ -425,20 +423,19 @@ struct PrototypeChat: View {
                 Text(text)
                     .padding(12)
                     .background(message.outgoing ? Color.accentColor.opacity(0.13) : Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
-            case .note, .attemptedNote, .revokedNote:
+            case .note, .attemptedNote, .revokedNote, .openedNote, .unavailableNote:
                 VStack(alignment: .trailing, spacing: 4) {
                 Button {
-                    guard case .note = message.body else { return }
+                    guard case .note(let url) = message.body, !revoking, !creating else { return }
                     composerFocused = false
-                    pendingNote = message.id
-                    showConfirmation = true
+                    sheet = .read(message.id, url)
                 } label: {
                     if let preview = notePreview(message) {
-                        NotePreviewCard(preview: preview, attempted: isAttempted(message), revoked: isRevoked(message))
+                        NotePreviewCard(preview: preview, attempted: isAttempted(message), revoked: isRevoked(message), opened: isOpened(message), unavailable: isUnavailable(message))
                     }
                 }
                 .buttonStyle(.plain)
-                .disabled(isAttempted(message) || isRevoked(message) || revoking || creating)
+                .disabled(isAttempted(message) || isRevoked(message) || isOpened(message) || isUnavailable(message) || revoking || creating)
                 .accessibilityIdentifier("note-card")
                 if revokeKeys[message.id] != nil {
                     Button("Återkalla anteckning", role: .destructive) { revokeMessage(message.id) }
@@ -453,7 +450,7 @@ struct PrototypeChat: View {
     private func notePreview(_ message: ChatMessage) -> NotePreview? {
         switch message.body {
         case .note(let url): return NotePreview(url: url)
-        case .attemptedNote(let preview), .revokedNote(let preview): return preview
+        case .attemptedNote(let preview), .revokedNote(let preview), .openedNote(let preview), .unavailableNote(let preview): return preview
         case .text: return nil
         }
     }
@@ -468,128 +465,28 @@ struct PrototypeChat: View {
         return false
     }
 
-    private func openPendingNote() {
-        defer { pendingNote = nil }
-        guard !revoking, !creating, let id = pendingNote,
-              let i = messages.firstIndex(where: { $0.id == id }),
+    private func isOpened(_ message: ChatMessage) -> Bool {
+        if case .openedNote = message.body { return true }
+        return false
+    }
+
+    private func isUnavailable(_ message: ChatMessage) -> Bool {
+        if case .unavailableNote = message.body { return true }
+        return false
+    }
+
+    private func recordReaderOutcome(_ id: UUID, outcome: ReaderCardOutcome) {
+        guard let i = messages.firstIndex(where: { $0.id == id }),
               case .note(let url) = messages[i].body else { return }
-        // Mark attempted, not consumed: the server outcome is unknown.
-        messages[i].body = .attemptedNote(NotePreview(url: url))
-        sheet = .read(id, url)
-    }
-}
-
-enum BrowserPhase { case loading, loaded, failed, blocked }
-
-struct NoteBrowser: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var phase: BrowserPhase = .loading
-    let url: URL
-    let reading: Bool
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                Text(reading ? "Testanteckning · ingen automatisk omladdning" : "Endast syntetiska testdata. Kopiera länken på webbplatsen och lägg till den i chatten.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(8)
-                if phase == .loading { ProgressView().padding(6) }
-                if phase == .failed || phase == .blocked {
-                    Text(phase == .blocked ? "Navigation blockerad." : "Sidan kunde inte laddas. Ingen automatisk återöppning.")
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .padding(8)
-                }
-                IsolatedNoteWebView(url: url, reading: reading) { phase = $0 }
-            }
-            .navigationTitle(reading ? "Engångsanteckning" : "Rabbit/Notes")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Stäng") { dismiss() }
-                }
-            }
-        }
-    }
-}
-
-struct IsolatedNoteWebView: UIViewRepresentable {
-    let url: URL
-    let reading: Bool
-    let onPhase: (BrowserPhase) -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(initial: url, reading: reading, onPhase: onPhase)
-    }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.preferences.javaScriptCanOpenWindowsAutomatically = false
-        let view = WKWebView(frame: .zero, configuration: config)
-        view.navigationDelegate = context.coordinator
-        view.allowsBackForwardNavigationGestures = false
-        view.allowsLinkPreview = false
-        view.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))
-        return view
-    }
-
-    // Intentionally never reload because SwiftUI updates its body.
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
-        uiView.navigationDelegate = nil
-        uiView.stopLoading()
-    }
-
-    final class Coordinator: NSObject, WKNavigationDelegate {
-        let initial: URL
-        let reading: Bool
-        let onPhase: (BrowserPhase) -> Void
-        private var mainNavigationAccepted = false
-
-        init(initial: URL, reading: Bool, onPhase: @escaping (BrowserPhase) -> Void) {
-            self.initial = initial
-            self.reading = reading
-            self.onPhase = onPhase
-        }
-
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            guard action.targetFrame?.isMainFrame == true,
-                  let url = action.request.url,
-                  NoteLinkPolicy.allowsNavigation(url, initial: initial, reading: reading),
-                  !(reading && mainNavigationAccepted) else {
-                decisionHandler(.cancel)
-                onPhase(.blocked)
-                return
-            }
-            mainNavigationAccepted = true
-            decisionHandler(.allow)
-        }
-        func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
-                     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-            guard response.isForMainFrame,
-                  let url = response.response.url,
-                  let c = NoteLinkPolicy.components(url.absoluteString),
-                  let start = NoteLinkPolicy.components(initial.absoluteString),
-                  c.host?.lowercased() == start.host?.lowercased(),
-                  (reading ? (c.percentEncodedPath == start.percentEncodedPath && c.percentEncodedQuery == start.percentEncodedQuery && (c.percentEncodedFragment == nil || c.percentEncodedFragment == start.percentEncodedFragment)) : NoteLinkPolicy.creatorPaths.contains(c.percentEncodedPath)),
-                  response.canShowMIMEType else {
-                decisionHandler(.cancel)
-                onPhase(.blocked)
-                return
-            }
-            decisionHandler(.allow)
-        }
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            onPhase(.loaded)
-        }
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            onPhase(.failed)
-        }
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            onPhase(.failed)
+        let preview = NotePreview(url: url)
+        switch outcome {
+        case .opened:
+            messages[i].body = .openedNote(preview)
+            revokeKeys.removeValue(forKey: id)
+        case .unavailable:
+            messages[i].body = .unavailableNote(preview)
+        case .uncertain:
+            messages[i].body = .attemptedNote(preview)
         }
     }
 }
