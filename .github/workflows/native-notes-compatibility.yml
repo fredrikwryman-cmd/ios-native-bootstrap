@@ -1,0 +1,31 @@
+name: Rabbit Notes Native Compatibility
+on:
+  workflow_dispatch:
+    inputs:
+      budget_checked:
+        description: 'Actual remaining free Actions budget checked; type APPROVED'
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: rabbit-notes-native-compatibility
+  cancel-in-progress: false
+jobs:
+  compatibility:
+    if: inputs.budget_checked == 'APPROVED' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 5
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 40995f9cc2a15aa6a5a4754400938d926e5c9b1a
+          persist-credentials: false
+      - name: Native and Web Crypto interoperability (synthetic only)
+        run: |
+          echo "Source: $(git rev-parse HEAD)"
+          xcodebuild -version
+          node --version
+          bash lab/native-notes/test.sh
