@@ -94,6 +94,7 @@ enum NotePreviewArtwork {
 struct NotePreviewCard: View {
     let preview: NotePreview
     let attempted: Bool
+    var revoked = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -117,8 +118,8 @@ struct NotePreviewCard: View {
                 Text(preview.host)
                     .font(.subheadline)
                     .foregroundStyle(Color(white: 0.38))
-                if attempted {
-                    Label("Öppningsförsök gjort", systemImage: "lock")
+                if attempted || revoked {
+                    Label(revoked ? "Återkallelse bekräftad (villkorad)" : "Öppningsförsök gjort", systemImage: "lock")
                         .font(.caption)
                         .foregroundStyle(Color(white: 0.38))
                 }
@@ -140,21 +141,16 @@ struct ChatMessage: Identifiable {
         case text(String)
         case note(URL)
         case attemptedNote(NotePreview)
+        case revokedNote(NotePreview)
     }
     var body: Body
     let outgoing: Bool
 }
 
 enum PrototypeSheet: Identifiable {
-    case create
-    case addLink
     case read(UUID, URL)
     var id: String {
-        switch self {
-        case .create: return "create"
-        case .addLink: return "add"
-        case .read(let id, _): return id.uuidString
-        }
+        switch self { case .read(let id, _): return id.uuidString }
     }
 }
 
@@ -163,6 +159,16 @@ struct PrototypeChat: View {
         ChatMessage(body: .text("Lokalt testmeddelande \($0)"), outgoing: $0.isMultiple(of: 3))
     }
     @State private var draft = ""
+    @State private var noteMode = false
+    @State private var ttl: NotesTTL = .day
+    @State private var protectedNote = false
+    @State private var password = ""
+    @State private var readyNote: CreatedNote?
+    @State private var creating = false
+    @State private var revoking = false
+    @State private var noteError: String?
+    @State private var uncertainCreate = false
+    @State private var revokeKeys: [UUID: String] = [:]
     @State private var sheet: PrototypeSheet?
     @State private var pendingNote: UUID?
     @State private var showConfirmation = false
@@ -178,7 +184,7 @@ struct PrototypeChat: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Text("PROTOTYP 02A · \(version) · Endast lokala testdata")
+                Text("PROTOTYP 02A · \(version) · Lokal chatt · syntetiska anteckningar")
                     .font(.caption2).foregroundStyle(.secondary)
                     .padding(8)
                     .accessibilityIdentifier("prototype-banner")
@@ -223,33 +229,21 @@ struct PrototypeChat: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("Skapa testanteckning", systemImage: "square.and.pencil") {
-                            composerFocused = false
-                            sheet = .create
-                        }
-                        Button("Lägg till anteckningslänk", systemImage: "link") {
-                            composerFocused = false
-                            sheet = .addLink
-                        }
+                    Button {
+                        guard !noteMode else { return }
+                        noteMode = true
+                        noteError = nil
+                        composerFocused = true
                     } label: {
-                        Label("Anteckningar", systemImage: "plus.circle")
+                        Label("Anteckningsläge", systemImage: "plus.circle")
                     }
+                    .disabled(noteMode || creating || revoking)
                     .accessibilityIdentifier("notes-menu")
                 }
             }
         }
         .sheet(item: $sheet) { route in
             switch route {
-            case .create:
-                if let url = URL(string: "https://rabbitnotes.se/") {
-                    NoteBrowser(url: url, reading: false)
-                }
-            case .addLink:
-                LinkEntry { url in
-                    messages.append(ChatMessage(body: .note(url), outgoing: true))
-                    sheet = nil
-                }
             case .read(_, let url):
                 NoteBrowser(url: url, reading: true)
             }
@@ -263,31 +257,164 @@ struct PrototypeChat: View {
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            TextField("Skriv ett testmeddelande", text: $draft, axis: .vertical)
-                .lineLimit(1...4)
-                .focused($composerFocused)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("message-input")
-            Button {
-                guard canSend else { return }
-                let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                draft = ""
-                if let url = NoteLinkPolicy.readerURL(text) {
-                    messages.append(ChatMessage(body: .note(url), outgoing: true))
-                } else {
-                    messages.append(ChatMessage(body: .text(text), outgoing: true))
+        VStack(alignment: .leading, spacing: 8) {
+            if noteMode {
+                HStack {
+                    Label("Rabbit/Notes · Engångsanteckning", systemImage: "lock")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    if readyNote == nil {
+                        Button("Avbryt och rensa", role: .cancel) { resetComposer() }
+                            .font(.caption)
+                            .disabled(creating || revoking)
+                    }
                 }
-            } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 32))
+                if let ready = readyNote {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Label("Krypterad engångslänk", systemImage: "checkmark.shield")
+                            Text("Redo att skickas · giltig till \(ready.expiresAt.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button { sendReadyNote() } label: {
+                            Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
+                        }
+                        .disabled(revoking || ready.expiresAt <= Date())
+                        .accessibilityLabel("Skicka anteckning lokalt")
+                    }
+                    Button("Återkalla utkast", role: .destructive) { revokeDraft(ready) }
+                        .disabled(revoking)
+                } else {
+                    HStack {
+                        Picker("Giltighet", selection: $ttl) {
+                            ForEach(NotesTTL.allCases) { option in Text(option.title).tag(option) }
+                        }.pickerStyle(.menu)
+                        Toggle("Lösenord", isOn: $protectedNote)
+                    }.disabled(creating)
+                    if protectedNote {
+                        SecureField("Lösenord (minst 12 tecken)", text: $password)
+                            .textContentType(.none).autocorrectionDisabled()
+                            .textInputAutocapitalization(.never).textFieldStyle(.roundedBorder)
+                            .disabled(creating)
+                    }
+                    inputField
+                        .disabled(creating)
+                    HStack {
+                        Text("\(draft.unicodeScalars.count) / 10 000")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        if creating { ProgressView() }
+                        if uncertainCreate {
+                            Button("Bekräfta nytt försök") { uncertainCreate = false; noteError = nil }
+                                .disabled(creating)
+                        } else {
+                            Button("Kryptera", systemImage: "lock") { encryptDraft() }
+                                .disabled(creating || revoking || draft.isEmpty || draft.unicodeScalars.count > 10000 ||
+                                          (protectedNote && (try? RabbitV1.password(password)) == nil))
+                        }
+                    }
+                }
+            } else {
+                HStack(alignment: .bottom, spacing: 10) {
+                    inputField
+                    Button { sendText() } label: {
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
+                    }
+                    .disabled(!canSend || revoking)
+                    .accessibilityLabel("Skicka lokalt")
+                    .accessibilityIdentifier("send-button")
+                }
             }
-            .disabled(!canSend)
-            .accessibilityLabel("Skicka lokalt")
-            .accessibilityIdentifier("send-button")
+            if let noteError {
+                Text(noteError).font(.footnote).foregroundStyle(.secondary)
+            }
         }
         .padding(12)
         .background(.bar)
+        .onChange(of: protectedNote) { _, enabled in if !enabled { password = "" } }
+    }
+
+    private var inputField: some View {
+        TextField(noteMode ? "Skriv engångsanteckning" : "Skriv ett testmeddelande", text: $draft, axis: .vertical)
+            .lineLimit(1...4).focused($composerFocused).textFieldStyle(.roundedBorder)
+            .accessibilityIdentifier("message-input")
+    }
+
+    private func sendText() {
+        guard !noteMode, canSend else { return }
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = ""
+        if let url = NoteLinkPolicy.readerURL(text) {
+            messages.append(ChatMessage(body: .note(url), outgoing: true))
+        } else {
+            messages.append(ChatMessage(body: .text(text), outgoing: true))
+        }
+    }
+
+    private func resetComposer() {
+        draft = ""; password = ""; protectedNote = false; ttl = .day
+        readyNote = nil; noteMode = false; noteError = nil; uncertainCreate = false
+    }
+
+    private func encryptDraft() {
+        guard noteMode, !creating, !uncertainCreate, readyNote == nil,
+              (try? RabbitV1.note(draft)) != nil,
+              !protectedNote || (try? RabbitV1.password(password)) != nil else { return }
+        let text = draft, pw: String? = protectedNote ? password : nil, chosenTTL = ttl
+        creating = true; noteError = nil
+        composerFocused = false
+        Task {
+            defer { creating = false }
+            do {
+                let ready = try await Task.detached(priority: .userInitiated) {
+                    try await NativeNotesAPI.create(text: text, password: pw, ttl: chosenTTL)
+                }.value
+                draft = ""; password = ""; readyNote = ready
+            } catch NotesAPIError.rejected {
+                noteError = "Servern avvisade begäran. Ingen länk skapad i appen."
+            } catch {
+                uncertainCreate = true
+                noteError = "Skapandet kunde inte bekräftas. En anteckning kan redan finnas. Inget skickades. Ett nytt försök kan skapa en ny anteckning."
+            }
+        }
+    }
+
+    private func sendReadyNote() {
+        guard let ready = readyNote, !revoking, ready.expiresAt > Date() else { return }
+        let message = ChatMessage(body: .note(ready.readURL), outgoing: true)
+        revokeKeys[message.id] = ready.revokeFragment
+        messages.append(message)
+        resetComposer()
+    }
+
+    private func revokeDraft(_ ready: CreatedNote) {
+        guard !revoking else { return }
+        revoking = true; noteError = nil
+        Task {
+            defer { revoking = false }
+            do {
+                try await NativeNotesAPI.revoke(ready.revokeFragment)
+                resetComposer()
+                noteError = "Återkallelse villkorat bekräftad."
+            } catch { noteError = "Återkallelse kunde inte bekräftas. Nyckeln finns kvar i utkastet." }
+        }
+    }
+
+    private func revokeMessage(_ id: UUID) {
+        guard !revoking, !creating, let fragment = revokeKeys[id] else { return }
+        revoking = true; noteError = nil
+        Task {
+            defer { revoking = false }
+            do {
+                try await NativeNotesAPI.revoke(fragment)
+                if let i = messages.firstIndex(where: { $0.id == id }), let preview = notePreview(messages[i]) {
+                    messages[i].body = .revokedNote(preview)
+                }
+                revokeKeys.removeValue(forKey: id)
+                noteError = "Återkallelse villkorat bekräftad."
+            } catch { noteError = "Återkallelse kunde inte bekräftas. Du kan försöka igen manuellt." }
+        }
     }
 
     @ViewBuilder private func messageRow(_ message: ChatMessage) -> some View {
@@ -298,7 +425,8 @@ struct PrototypeChat: View {
                 Text(text)
                     .padding(12)
                     .background(message.outgoing ? Color.accentColor.opacity(0.13) : Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
-            case .note, .attemptedNote:
+            case .note, .attemptedNote, .revokedNote:
+                VStack(alignment: .trailing, spacing: 4) {
                 Button {
                     guard case .note = message.body else { return }
                     composerFocused = false
@@ -306,12 +434,17 @@ struct PrototypeChat: View {
                     showConfirmation = true
                 } label: {
                     if let preview = notePreview(message) {
-                        NotePreviewCard(preview: preview, attempted: isAttempted(message))
+                        NotePreviewCard(preview: preview, attempted: isAttempted(message), revoked: isRevoked(message))
                     }
                 }
                 .buttonStyle(.plain)
-                .disabled(isAttempted(message))
+                .disabled(isAttempted(message) || isRevoked(message) || revoking || creating)
                 .accessibilityIdentifier("note-card")
+                if revokeKeys[message.id] != nil {
+                    Button("Återkalla anteckning", role: .destructive) { revokeMessage(message.id) }
+                        .font(.caption).disabled(revoking || creating)
+                }
+                }
             }
             if !message.outgoing { Spacer(minLength: 45) }
         }
@@ -320,7 +453,7 @@ struct PrototypeChat: View {
     private func notePreview(_ message: ChatMessage) -> NotePreview? {
         switch message.body {
         case .note(let url): return NotePreview(url: url)
-        case .attemptedNote(let preview): return preview
+        case .attemptedNote(let preview), .revokedNote(let preview): return preview
         case .text: return nil
         }
     }
@@ -330,57 +463,19 @@ struct PrototypeChat: View {
         return false
     }
 
+    private func isRevoked(_ message: ChatMessage) -> Bool {
+        if case .revokedNote = message.body { return true }
+        return false
+    }
+
     private func openPendingNote() {
         defer { pendingNote = nil }
-        guard let id = pendingNote,
+        guard !revoking, !creating, let id = pendingNote,
               let i = messages.firstIndex(where: { $0.id == id }),
               case .note(let url) = messages[i].body else { return }
         // Mark attempted, not consumed: the server outcome is unknown.
         messages[i].body = .attemptedNote(NotePreview(url: url))
         sheet = .read(id, url)
-    }
-}
-
-struct LinkEntry: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var raw = ""
-    let onAdd: (URL) -> Void
-    private var url: URL? { NoteLinkPolicy.readerURL(raw.trimmingCharacters(in: .whitespacesAndNewlines)) }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Engångslänk") {
-                    SecureField("Klistra in hela länken", text: $raw)
-                        .textContentType(.none)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    PasteButton(payloadType: String.self) { values in
-                        if let first = values.first { raw = first }
-                    }
-                    Button("Lägg till lokalt") {
-                        guard let url else { return }
-                        raw = ""
-                        onAdd(url)
-                    }
-                    .disabled(url == nil)
-                }
-                Section {
-                    Text("Endast syntetiska testanteckningar. Länken måste vara HTTPS på Rabbit/Notes och innehålla fragmentet. Ingen förhandsvisning eller nätverksåtkomst sker när kortet skapas.")
-                        .font(.footnote)
-                    if !raw.isEmpty && url == nil {
-                        Text("Länken stöds inte i prototypen.").foregroundStyle(.red)
-                    }
-                }
-            }
-            .navigationTitle("Lägg till anteckning")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Stäng") { dismiss() }
-                }
-            }
-        }
     }
 }
 
