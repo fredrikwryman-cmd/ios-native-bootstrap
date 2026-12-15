@@ -15,7 +15,7 @@ struct CreatedNote: Sendable {
     let expiresAt: Date
 }
 enum NotesAPIError: Error {
-    case invalidInput, rejected, unconfirmed
+    case invalidInput, rejected(Int), unconfirmed
 }
 final class NoNotesRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -26,12 +26,18 @@ final class NoNotesRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendab
 enum NativeNotesAPI {
     private static let origin = "https://rabbitnotes.se"
     typealias Transport = (URLRequest) async throws -> (Data, URLResponse)
-    private struct CreateBody: Encodable {
-        let v = 1
-        let iv, ct, vh, rh, ttl: String
+    // Rabbit/Notes validates the exact canonical JSON bytes, not just decoded fields.
+    // Encode string values safely, with the key order defined by server validator.mjs.
+    private static func canonicalBody(_ fields: [(String, String)]) throws -> Data {
+        var parts = ["\"v\":1"]
+        for (key, value) in fields {
+            let encoded = try JSONEncoder().encode(value)
+            guard let string = String(data: encoded, encoding: .utf8) else { throw NotesAPIError.invalidInput }
+            parts.append("\"\(key)\":\(string)")
+        }
+        return Data(("{" + parts.joined(separator: ",") + "}").utf8)
     }
     private struct CreateResponse: Decodable { let id, expires_at: String }
-    private struct RevokeBody: Encodable { let v = 1; let id, r: String }
     private static func random(_ count: Int) throws -> Data {
         var data = Data(count: count)
         let result = data.withUnsafeMutableBytes { raw in
@@ -40,7 +46,7 @@ enum NativeNotesAPI {
         guard result == errSecSuccess else { throw NotesAPIError.invalidInput }
         return data
     }
-    private static func post<T: Encodable>(_ route: String, _ body: T, transport: Transport) async throws -> (Data, Int) {
+    private static func post(_ route: String, _ body: Data, transport: Transport) async throws -> (Data, Int) {
         guard route == "notes" || route == "revoke" else { throw NotesAPIError.invalidInput }
         let url = URL(string: origin + "/api/v1/" + route)!
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
@@ -48,7 +54,7 @@ enum NativeNotesAPI {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(origin, forHTTPHeaderField: "Origin")
         request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
-        request.httpBody = try JSONEncoder().encode(body)
+        request.httpBody = body
         let (data, response) = try await transport(request)
         guard let http = response as? HTTPURLResponse, http.url == url,
               data.count <= 4096 else { throw NotesAPIError.unconfirmed }
@@ -76,11 +82,12 @@ enum NativeNotesAPI {
         defer { key.resetBytes(in: 0..<key.count); revoke.resetBytes(in: 0..<revoke.count) }
         let iv = try random(12)
         let sealed = try RabbitV1.seal(text, key: key, flag: flag, pw: password ?? "", iv: iv)
-        let body = CreateBody(iv: RabbitV1.b64(iv), ct: RabbitV1.b64(sealed.ct),
-                              vh: RabbitV1.b64(sealed.vh), rh: RabbitV1.b64(try RabbitV1.hash(revoke)), ttl: ttl.rawValue)
+        let body = try canonicalBody([("iv", RabbitV1.b64(iv)), ("ct", RabbitV1.b64(sealed.ct)),
+                                      ("vh", RabbitV1.b64(sealed.vh)), ("rh", RabbitV1.b64(try RabbitV1.hash(revoke))),
+                                      ("ttl", ttl.rawValue)])
         let (data, status) = try await post("notes", body, transport: transport)
         guard status == 201 else {
-            if [400, 403, 405, 413, 415, 429].contains(status) { throw NotesAPIError.rejected }
+            if [400, 403, 405, 413, 415, 429].contains(status) { throw NotesAPIError.rejected(status) }
             throw NotesAPIError.unconfirmed
         }
         guard let result = try? JSONDecoder().decode(CreateResponse.self, from: data),
@@ -103,7 +110,8 @@ enum NativeNotesAPI {
     }
     static func revoke(_ fragment: String, transport: Transport) async throws {
         let link = try RabbitV1.parseLink(fragment, type: 2)
-        let (_, status) = try await post("revoke", RevokeBody(id: RabbitV1.b64(link.id), r: RabbitV1.b64(link.key)), transport: transport)
+        let body = try canonicalBody([("id", RabbitV1.b64(link.id)), ("r", RabbitV1.b64(link.key))])
+        let (_, status) = try await post("revoke", body, transport: transport)
         guard status == 202 else { throw NotesAPIError.unconfirmed }
     }
 }
