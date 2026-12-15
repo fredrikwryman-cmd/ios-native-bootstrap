@@ -54,10 +54,10 @@ struct ChatMessage: Identifiable {
     enum Body {
         case text(String)
         case note(URL)
+        case attemptedNote
     }
-    let body: Body
+    var body: Body
     let outgoing: Bool
-    var attempted = false
 }
 
 enum PrototypeSheet: Identifiable {
@@ -209,9 +209,9 @@ struct PrototypeChat: View {
                 Text(text)
                     .padding(12)
                     .background(message.outgoing ? Color.accentColor.opacity(0.13) : Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
-            case .note:
+            case .note, .attemptedNote:
                 Button {
-                    guard !message.attempted else { return }
+                    guard case .note = message.body else { return }
                     composerFocused = false
                     pendingNote = message.id
                     showConfirmation = true
@@ -219,28 +219,32 @@ struct PrototypeChat: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Label("Rabbit/Notes", systemImage: "doc.text")
                             .font(.headline)
-                        Text(message.attempted ? "Öppningsförsök gjort" : "Engångsanteckning · Tryck för att öppna")
+                        Text(isAttempted(message) ? "Öppningsförsök gjort" : "Engångsanteckning · Tryck för att öppna")
                             .font(.caption)
                     }
                     .padding(14)
                     .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
                 }
                 .buttonStyle(.plain)
-                .disabled(message.attempted)
+                .disabled(isAttempted(message))
                 .accessibilityIdentifier("note-card")
             }
             if !message.outgoing { Spacer(minLength: 45) }
         }
     }
 
+    private func isAttempted(_ message: ChatMessage) -> Bool {
+        if case .attemptedNote = message.body { return true }
+        return false
+    }
+
     private func openPendingNote() {
         defer { pendingNote = nil }
         guard let id = pendingNote,
               let i = messages.firstIndex(where: { $0.id == id }),
-              !messages[i].attempted,
               case .note(let url) = messages[i].body else { return }
         // Mark attempted, not consumed: the server outcome is unknown.
-        messages[i].attempted = true
+        messages[i].body = .attemptedNote
         sheet = .read(id, url)
     }
 }
@@ -374,6 +378,21 @@ struct IsolatedNoteWebView: UIViewRepresentable {
                 return
             }
             mainNavigationAccepted = true
+            decisionHandler(.allow)
+        }
+        func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+            guard response.isForMainFrame,
+                  let url = response.response.url,
+                  let c = NoteLinkPolicy.components(url.absoluteString),
+                  let start = NoteLinkPolicy.components(initial.absoluteString),
+                  c.host?.lowercased() == start.host?.lowercased(),
+                  (reading ? NoteLinkPolicy.readerPaths : NoteLinkPolicy.creatorPaths).contains(c.percentEncodedPath),
+                  response.canShowMIMEType else {
+                decisionHandler(.cancel)
+                onPhase(.blocked)
+                return
+            }
             decisionHandler(.allow)
         }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
