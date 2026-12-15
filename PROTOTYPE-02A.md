@@ -18,3 +18,6 @@ Build 3 / 0.2.0 installerad på iPhone. Skapande och kopiering i WKWebView samt 
 
 ## Byggkedja
 Befintlig manuella TestFlight-distribution och signering oförändrad. Ett nytt preflight-steg kör syntetiska URL-policytester innan arkivering. Byggstart först efter budgetkontroll. Build 3: 20/20 URL-policykontroller på macOS, kompilering och distribution godkända. Build 4 utökar till 40 kontroller; ännu inte verifierade i CI. Fullständig läsning och engångsförbrukning återstår att verifiera på iPhone. Inga ändringar på Rabbit/Notes-webbplatsen.
+
+## Grafiska länkkort (Build 4)
+Använder Rabbit/Notes original-OG-bilder från `web/landing/rabbitnotes-og-note-*.jpg` (sv/en, standardbild och fem varianter per språk), inbundlade i appen. Parametern b väljer bild; språk väljer titel och bild. Inga nätverksanrop för förhandsvisningen och ingen nyckel i kortets synliga innehåll. Efter öppningsförsök behålls enbart offentlig förhandsvisningsmetadata. Utseendet följer användarens iMessage-referens, inte en låst slutdesign för hela appen. 12 nya assetkontroller inför arkivering; kompilering, bildvisning och öppning behöver verifieras på telefonen. Inga ändringar på Rabbit/Notes-webbplatsen.
