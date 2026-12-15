@@ -371,8 +371,8 @@ struct PrototypeChat: View {
                     try await NativeNotesAPI.create(text: text, password: pw, ttl: chosenTTL)
                 }.value
                 draft = ""; password = ""; readyNote = ready
-            } catch NotesAPIError.rejected {
-                noteError = "Servern avvisade begäran. Ingen länk skapad i appen."
+            } catch NotesAPIError.rejected(let status) {
+                noteError = "Servern avvisade begäran (HTTP \(status)). Ingen länk skapad i appen."
             } catch {
                 uncertainCreate = true
                 noteError = "Skapandet kunde inte bekräftas. En anteckning kan redan finnas. Inget skickades. Ett nytt försök kan skapa en ny anteckning."
