@@ -32,6 +32,27 @@ for raw in [
 check(NoteLinkPolicy.allowsNavigation(valid, initial: valid, reading: true), "reader accepts initial link")
 check(!NoteLinkPolicy.allowsNavigation(URL(string: "https://rabbitnotes.se/n#different")!, initial: valid, reading: true), "reader rejects changed fragment")
 check(!NoteLinkPolicy.allowsNavigation(URL(string: "https://rabbitnotes.onrender.com/n#synthetic%2Ftest-123")!, initial: valid, reading: true), "reader rejects other origin")
+for lang in ["sv", "en"] {
+    for b in 1...5 {
+        let raw = "https://rabbitnotes.se/\(lang)/n?b=\(b)#synthetic%2Ftest-123"
+        check(NoteLinkPolicy.readerURL(raw)?.absoluteString == raw, "localized note and image selector preserved")
+    }
+}
+for raw in [
+    "https://rabbitnotes.se/sv/n?b=0#synthetic",
+    "https://rabbitnotes.se/en/n?b=6#synthetic",
+    "https://rabbitnotes.se/sv/n?b=2&key=synthetic#test",
+    "https://rabbitnotes.se/sv/n?b=2&b=3#synthetic",
+    "https://rabbitnotes.se/sv/n?b=%32#synthetic",
+    "https://rabbitnotes.se/sv/r?b=2#synthetic",
+    "https://rabbitnotes.se/fr/n?b=2#synthetic"
+] {
+    check(NoteLinkPolicy.readerURL(raw) == nil, "invalid localized link rejected")
+}
+let localized = URL(string: "https://rabbitnotes.se/sv/n?b=2#synthetic")!
+check(NoteLinkPolicy.allowsNavigation(localized, initial: localized, reading: true), "localized initial navigation")
+check(!NoteLinkPolicy.allowsNavigation(URL(string: "https://rabbitnotes.se/sv/n?b=3#synthetic")!, initial: localized, reading: true), "changed image selector rejected")
+check(!NoteLinkPolicy.allowsNavigation(URL(string: "https://rabbitnotes.se/en/n?b=2#synthetic")!, initial: localized, reading: true), "changed reader path rejected")
 let creator = URL(string: "https://rabbitnotes.se/")!
 check(NoteLinkPolicy.allowsNavigation(creator, initial: creator, reading: false), "creator accepts initial URL")
 check(!NoteLinkPolicy.allowsNavigation(valid, initial: creator, reading: false), "creator rejects opening note")
