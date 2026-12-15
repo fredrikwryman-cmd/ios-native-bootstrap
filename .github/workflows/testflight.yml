@@ -1,0 +1,31 @@
+name: Bootstrap TestFlight
+on:
+  workflow_dispatch:
+    inputs:
+      budget_checked:
+        description: 'Actual budget and signing reviewed; type APPROVED'
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: bootstrap-testflight
+  cancel-in-progress: false
+jobs:
+  distribute:
+    if: inputs.budget_checked == 'APPROVED' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      BUNDLE_ID: ${{ vars.BOOTSTRAP_BUNDLE_ID }}
+      TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+      P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+      PROFILE_BASE64: ${{ secrets.IOS_APPSTORE_PROFILE_BASE64 }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build, sign and upload
+        run: bash scripts/distribute.sh
