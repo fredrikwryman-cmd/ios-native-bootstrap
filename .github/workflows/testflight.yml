@@ -24,5 +24,9 @@ jobs:
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check note URL policy (synthetic data)
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+        run: bash scripts/test-note-policy.sh
       - name: Build, sign and upload
         run: bash scripts/distribute.sh
