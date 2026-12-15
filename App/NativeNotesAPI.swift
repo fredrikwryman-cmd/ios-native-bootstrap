@@ -25,6 +25,7 @@ final class NoNotesRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendab
 }
 enum NativeNotesAPI {
     private static let origin = "https://rabbitnotes.se"
+    typealias Transport = (URLRequest) async throws -> (Data, URLResponse)
     private struct CreateBody: Encodable {
         let v = 1
         let iv, ct, vh, rh, ttl: String
@@ -39,7 +40,7 @@ enum NativeNotesAPI {
         guard result == errSecSuccess else { throw NotesAPIError.invalidInput }
         return data
     }
-    private static func post<T: Encodable>(_ route: String, _ body: T) async throws -> (Data, Int) {
+    private static func post<T: Encodable>(_ route: String, _ body: T, transport: Transport) async throws -> (Data, Int) {
         guard route == "notes" || route == "revoke" else { throw NotesAPIError.invalidInput }
         let url = URL(string: origin + "/api/v1/" + route)!
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
@@ -48,6 +49,12 @@ enum NativeNotesAPI {
         request.setValue(origin, forHTTPHeaderField: "Origin")
         request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
         request.httpBody = try JSONEncoder().encode(body)
+        let (data, response) = try await transport(request)
+        guard let http = response as? HTTPURLResponse, http.url == url,
+              data.count <= 4096 else { throw NotesAPIError.unconfirmed }
+        return (data, http.statusCode)
+    }
+    private static func liveTransport(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
@@ -56,12 +63,12 @@ enum NativeNotesAPI {
         config.timeoutIntervalForResource = 25
         let session = URLSession(configuration: config, delegate: NoNotesRedirect(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.url == url,
-              data.count <= 4096 else { throw NotesAPIError.unconfirmed }
-        return (data, http.statusCode)
+        return try await session.data(for: request)
     }
     static func create(text: String, password: String?, ttl: NotesTTL) async throws -> CreatedNote {
+        try await create(text: text, password: password, ttl: ttl, transport: liveTransport)
+    }
+    static func create(text: String, password: String?, ttl: NotesTTL, transport: Transport) async throws -> CreatedNote {
         let flag: UInt8 = password == nil ? 0 : 1
         _ = try RabbitV1.note(text)
         if let password { _ = try RabbitV1.password(password) }
@@ -71,7 +78,7 @@ enum NativeNotesAPI {
         let sealed = try RabbitV1.seal(text, key: key, flag: flag, pw: password ?? "", iv: iv)
         let body = CreateBody(iv: RabbitV1.b64(iv), ct: RabbitV1.b64(sealed.ct),
                               vh: RabbitV1.b64(sealed.vh), rh: RabbitV1.b64(try RabbitV1.hash(revoke)), ttl: ttl.rawValue)
-        let (data, status) = try await post("notes", body)
+        let (data, status) = try await post("notes", body, transport: transport)
         guard status == 201 else {
             if [400, 403, 405, 413, 415, 429].contains(status) { throw NotesAPIError.rejected }
             throw NotesAPIError.unconfirmed
@@ -92,8 +99,11 @@ enum NativeNotesAPI {
     }
     // A 202 is conditional acknowledgment, not proof the note existed when revoked.
     static func revoke(_ fragment: String) async throws {
+        try await revoke(fragment, transport: liveTransport)
+    }
+    static func revoke(_ fragment: String, transport: Transport) async throws {
         let link = try RabbitV1.parseLink(fragment, type: 2)
-        let (_, status) = try await post("revoke", RevokeBody(id: RabbitV1.b64(link.id), r: RabbitV1.b64(link.key)))
+        let (_, status) = try await post("revoke", RevokeBody(id: RabbitV1.b64(link.id), r: RabbitV1.b64(link.key)), transport: transport)
         guard status == 202 else { throw NotesAPIError.unconfirmed }
     }
 }
