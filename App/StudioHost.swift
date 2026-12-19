@@ -2,6 +2,37 @@ import SwiftUI
 import WebKit
 import CryptoKit
 import UIKit
+import Security
+
+// ETAPP 09: timing-jitter for all Rabbit Relay traffic. Every send and every inbox poll waits a
+// cryptographically random 400-2200 ms, so the moment a request leaves the phone carries no usable
+// correlation with the moment the user acted or with the fixed 4 s poll cadence in the web layer.
+enum RelayJitter {
+    static let minMilliseconds: UInt64 = 400
+    static let maxMilliseconds: UInt64 = 2200
+
+    // Rejection sampling over SecRandomCopyBytes, so the delay is uniform across the whole span.
+    static func milliseconds() -> UInt64 {
+        let span = UInt32(maxMilliseconds - minMilliseconds + 1)
+        let bound = UInt32.max - (UInt32.max % span)
+        for _ in 0..<8 {
+            var raw = [UInt8](repeating: 0, count: 4)
+            let status = raw.withUnsafeMutableBytes { buf -> Int32 in
+                guard let base = buf.baseAddress else { return errSecParam }
+                return SecRandomCopyBytes(kSecRandomDefault, buf.count, base)
+            }
+            guard status == errSecSuccess else { break }
+            let draw = raw.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+            if draw < bound { return minMilliseconds + UInt64(draw % span) }
+        }
+        // The system entropy source failed or every draw fell in the rejected tail: still wait, never send undelayed.
+        return (minMilliseconds + maxMilliseconds) / 2
+    }
+
+    static func wait() async {
+        try? await Task.sleep(nanoseconds: milliseconds() * 1_000_000)
+    }
+}
 
 // The Studio remains visually unchanged. Only note operations cross this bridge.
 @MainActor
@@ -157,6 +188,7 @@ final class StudioBridge: ObservableObject {
                         return
                     }
                     let env = try CryptoEnvelopeEngine.sealText(text, to: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64)
+                    await RelayJitter.wait()
                     guard IdentityManager.shared.ownFingerprint == startFingerprint else {
                         pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
                         return
@@ -187,12 +219,17 @@ final class StudioBridge: ObservableObject {
             let sealedEnv: EncryptedEnvelope
             do {
                 sealedEnv = try CryptoEnvelopeEngine.sealVoice(samples: clip.samples, sampleRate: clip.rate, profile: clip.profile.rawValue, to: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64)
+            } catch PaddedEnvelopeFrame.FrameError.payloadTooLarge {
+                // ETAPP 09: klippet ryms inte i den stora hinken, vilket inte är ett krypteringsfel.
+                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Röstklippet är för långt (max 64 KB)."])
+                return
             } catch {
                 pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Röstmeddelandet kunde inte krypteras."])
                 return
             }
             Task {
                 do {
+                    await RelayJitter.wait()
                     guard IdentityManager.shared.ownFingerprint == startFingerprint else {
                         pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
                         return
@@ -217,6 +254,8 @@ final class StudioBridge: ObservableObject {
         Task {
             defer { relayFetching = false }
             do {
+                // The web layer polls on a fixed 4 s interval; the jitter breaks that regularity on the wire.
+                await RelayJitter.wait()
                 let envelopes = try await RelayClient.shared.fetch()
                 for env in envelopes {
                     guard let sender = ContactStore.shared.contacts.first(where: { $0.sigPubBase64 == env.senderSigPub }),
