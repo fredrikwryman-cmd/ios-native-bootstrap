@@ -27,7 +27,7 @@ struct IdentitySheetView: View {
                         Text("Eget nyckelfingeravtryck (Keychain)").font(.caption).foregroundStyle(.secondary)
                         Text(identity.ownFingerprint).font(.system(.footnote, design: .monospaced))
                     }
-                    if let qr = makeQRCode(from: identity.inviteURL()?.absoluteString ?? identity.inviteCode()) {
+                    if let queue = store.inviteQueue(), let qr = makeQRCode(from: identity.inviteURL(inboxQueue: queue)?.absoluteString ?? identity.inviteCode(inboxQueue: queue)) {
                         HStack {
                             Spacer()
                             Image(uiImage: qr).interpolation(.none).resizable().scaledToFit()
@@ -38,11 +38,13 @@ struct IdentitySheetView: View {
                     }
                     HStack(spacing: 12) {
                         Button {
-                            UIPasteboard.general.string = identity.inviteURL()?.absoluteString ?? identity.inviteCode()
-                            statusBanner = "Inbjudningslänk kopierad."
+                            if let queue = store.inviteQueue() {
+                                UIPasteboard.general.string = identity.inviteURL(inboxQueue: queue)?.absoluteString ?? identity.inviteCode(inboxQueue: queue)
+                                statusBanner = "Inbjudningslänk kopierad."
+                            }
                         } label: { Label("Kopiera länk", systemImage: "doc.on.doc").frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered)
-                        if let url = identity.inviteURL() {
+                        if let queue = store.inviteQueue(), let url = identity.inviteURL(inboxQueue: queue) {
                             ShareLink(item: url) { Label("Dela ID", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity) }
                                 .buttonStyle(.borderedProminent).tint(.green)
                         }
@@ -95,8 +97,25 @@ struct IdentitySheetView: View {
     }
     private func importRaw(_ raw: String) {
         switch store.importContact(from: raw, identity: identity) {
-        case .success(let contact): pasteCode = ""; statusBanner = "Kontakt tillagd: \(contact.name)"
+        case .success(let contact):
+            pasteCode = ""; statusBanner = "Kontakt tillagd: \(contact.name)"
+            sendIntroduction(to: contact)
         case .failure(let err): statusBanner = err.localizedDescription
+        }
+    }
+
+    // ETAPP 10: the scanner answers on the sharer's queue with its own reply queue, so both sides end up
+    // with one outgoing and one incoming queue for the pair. Sent as an ordinary envelope.
+    private func sendIntroduction(to contact: TrustedContact) {
+        guard let outbox = contact.outboxQueueId, let inbox = contact.inboxQueue, contact.isSelfTest != true else { return }
+        Task { @MainActor in
+            do {
+                let env = try CryptoEnvelopeEngine.sealIntroduction(replyQueue: inbox, toQueue: outbox, recipientDHPubBase64: contact.dhPubBase64, recipientSigPubBase64: contact.sigPubBase64, sender: identity)
+                await RelayJitter.wait()
+                try await RelayClient.shared.send(env, toQueue: outbox)
+            } catch {
+                statusBanner = "Kontakten sparades, men svarskön kunde inte skickas. Öppna chatten och skicka ett meddelande för att försöka igen."
+            }
         }
     }
     private func makeQRCode(from string: String) -> UIImage? {

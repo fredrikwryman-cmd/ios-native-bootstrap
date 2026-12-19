@@ -31,6 +31,8 @@ jobs:
         run: bash scripts/test-audio-egress-gate.sh
       - name: E2EE envelope and padded frame tests
         run: bash scripts/test-crypto-envelope.sh
+      - name: Identity bundle and pairing queue tests
+        run: bash scripts/test-identity-manager.sh
       - name: StudioBridge regression tests
         run: node --test tests/studio-bridge.test.mjs
       - name: Unsigned iOS Simulator build

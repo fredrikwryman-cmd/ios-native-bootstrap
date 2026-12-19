@@ -187,13 +187,17 @@ final class StudioBridge: ObservableObject {
                         pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
                         return
                     }
-                    let env = try CryptoEnvelopeEngine.sealText(text, to: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64)
+                    guard let outbox = peer.outboxQueueId else {
+                        pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Kontakten måste läggas till igen med QR-kod innan den kan användas."])
+                        return
+                    }
+                    let env = try CryptoEnvelopeEngine.sealText(text, toQueue: outbox, recipientDHPubBase64: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64)
                     await RelayJitter.wait()
                     guard IdentityManager.shared.ownFingerprint == startFingerprint else {
                         pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
                         return
                     }
-                    try await RelayClient.shared.send(env)
+                    try await RelayClient.shared.send(env, toQueue: outbox)
                     pushRelay(["event": "relaySent", "clientMsgID": clientMsgID, "envelopeID": env.envelopeID])
                 } catch let err as RelayError {
                     pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": err.localizedDescription])
@@ -216,9 +220,13 @@ final class StudioBridge: ObservableObject {
                 pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
                 return
             }
+            guard let outbox = peer.outboxQueueId else {
+                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Kontakten måste läggas till igen med QR-kod innan den kan användas."])
+                return
+            }
             let sealedEnv: EncryptedEnvelope
             do {
-                sealedEnv = try CryptoEnvelopeEngine.sealVoice(samples: clip.samples, sampleRate: clip.rate, profile: clip.profile.rawValue, to: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64)
+                sealedEnv = try CryptoEnvelopeEngine.sealVoice(samples: clip.samples, sampleRate: clip.rate, profile: clip.profile.rawValue, toQueue: outbox, recipientDHPubBase64: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64)
             } catch PaddedEnvelopeFrame.FrameError.payloadTooLarge {
                 // ETAPP 09: klippet ryms inte i den stora hinken, vilket inte är ett krypteringsfel.
                 pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Röstklippet är för långt (max 64 KB)."])
@@ -234,7 +242,7 @@ final class StudioBridge: ObservableObject {
                         pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
                         return
                     }
-                    try await RelayClient.shared.send(sealedEnv)
+                    try await RelayClient.shared.send(sealedEnv, toQueue: outbox)
                     pushRelay(["event": "relaySent", "clientMsgID": clientMsgID, "envelopeID": sealedEnv.envelopeID])
                 } catch let err as RelayError {
                     pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": err.localizedDescription])
@@ -248,30 +256,60 @@ final class StudioBridge: ObservableObject {
         }
     }
 
+    // ETAPP 10: one batch request drains every queue this device listens on, in random order, so the
+    // relay sees neither how many contacts there are nor which queue belongs to which conversation.
     private func fetchRelayInbox() {
         guard !relayFetching else { return }
+        let queues = ContactStore.shared.inboxQueues().shuffled()
+        guard !queues.isEmpty else { return }
         relayFetching = true
         Task {
             defer { relayFetching = false }
             do {
                 // The web layer polls on a fixed 4 s interval; the jitter breaks that regularity on the wire.
                 await RelayJitter.wait()
-                let envelopes = try await RelayClient.shared.fetch()
-                for env in envelopes {
-                    guard let sender = ContactStore.shared.contacts.first(where: { $0.sigPubBase64 == env.senderSigPub }),
-                          let opened = try? CryptoEnvelopeEngine.open(env, expectedSenderSigPubBase64: sender.sigPubBase64) else { continue }
-                    if opened.kind == "text", let txt = opened.text {
-                        pushRelay(["event": "relayMessage", "kind": "text", "envelopeID": opened.envelopeID, "senderID": sender.id, "senderName": sender.name, "text": txt, "createdAt": opened.createdAt])
-                    } else if opened.kind == "voice", let samples = opened.audioSamples, let rate = opened.sampleRate,
-                              let prof = AudioEgressGate.Profile(rawValue: opened.voiceProfile ?? "dimma") {
-                        let clipID = UUID().uuidString
-                        clips[clipID] = AudioPipeline.Clip(samples: samples, rate: rate, profile: prof)
-                        pushRelay(["event": "relayMessage", "kind": "voice", "envelopeID": opened.envelopeID, "senderID": sender.id, "senderName": sender.name, "clipId": clipID, "duration": Double(samples.count) / max(1.0, rate), "profile": prof.rawValue, "createdAt": opened.createdAt])
-                    }
+                let byQueue = try await RelayClient.shared.fetchBatch(queues: queues)
+                var delivered = 0
+                for (queueId, envelopes) in byQueue {
+                    for env in envelopes where deliver(env, fromQueue: queueId) { delivered += 1 }
                 }
-                pushRelay(["event": "relaySynced", "count": envelopes.count])
+                pushRelay(["event": "relaySynced", "count": delivered])
             } catch { pushRelay(["event": "relayError", "clientMsgID": "", "message": "Kunde inte synka postboxen."]) }
         }
+    }
+
+    /// Opens one envelope against the queue it arrived in and hands it to the chat. Returns false when
+    /// the envelope does not belong to any known pairing or fails to verify, in which case it is dropped.
+    private func deliver(_ env: EncryptedEnvelope, fromQueue queueId: String) -> Bool {
+        // An introduction arrives on the queue handed out in an invite, from someone not yet saved.
+        if ContactStore.shared.pendingInviteQueue?.queueId == queueId,
+           let own = ContactStore.shared.pendingInviteQueue,
+           let intro = try? CryptoEnvelopeEngine.open(env, fromQueue: queueId), intro.kind == "intro",
+           let reply = intro.replyQueue {
+            if let contact = ContactStore.shared.attachIntroduction(senderDHPubBase64: intro.senderDHPub, senderSigPubBase64: intro.senderSigPub, name: intro.text, replyQueue: reply, ownInbox: own) {
+                pushIdentityState()
+                pushRelay(["event": "relayPaired", "senderID": contact.id, "senderName": contact.name])
+                return true
+            }
+            return false
+        }
+        guard let contact = ContactStore.shared.contacts.first(where: { $0.inboxQueueId == queueId }) else { return false }
+        // The local self-test contact is a loopback: the envelope was sealed to the demo peer's key, so
+        // it has to be opened with the demo peer's identity.
+        let recipient = (contact.isSelfTest == true ? IdentityManager.selfTestPeer : nil) ?? IdentityManager.shared
+        guard let opened = try? CryptoEnvelopeEngine.open(env, fromQueue: queueId, expectedSenderSigPubBase64: contact.sigPubBase64, recipient: recipient) else { return false }
+        if opened.kind == "text", let txt = opened.text {
+            pushRelay(["event": "relayMessage", "kind": "text", "envelopeID": opened.envelopeID, "senderID": contact.id, "senderName": contact.name, "text": txt, "createdAt": opened.createdAt])
+            return true
+        }
+        if opened.kind == "voice", let samples = opened.audioSamples, let rate = opened.sampleRate,
+           let prof = AudioEgressGate.Profile(rawValue: opened.voiceProfile ?? "dimma") {
+            let clipID = UUID().uuidString
+            clips[clipID] = AudioPipeline.Clip(samples: samples, rate: rate, profile: prof)
+            pushRelay(["event": "relayMessage", "kind": "voice", "envelopeID": opened.envelopeID, "senderID": contact.id, "senderName": contact.name, "clipId": clipID, "duration": Double(samples.count) / max(1.0, rate), "profile": prof.rawValue, "createdAt": opened.createdAt])
+            return true
+        }
+        return false
     }
 
     private func pushRelay(_ payload: [String: Any]) {
@@ -507,7 +545,7 @@ struct ChatsTabView: View {
                         Text("Inga sparade kontakter ännu").font(.headline)
                         Text("Lägg till en kontakt via QR-kod eller inbjudningslänk för att starta en krypterad chatt.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 32)
                         Button { bridge.showIdentitySheet = true } label: { Label("Lägg till kontakt", systemImage: "plus") }.buttonStyle(.borderedProminent).tint(.green)
-                        Button { let demoPeer = IdentityManager(ephemeral: true); IdentityManager.selfTestPeer = demoPeer; demoPeer.updateDisplayName("Testkontakt (E2EE)"); if case .success(let c) = store.importContact(from: demoPeer.inviteCode()) { store.selectedContactID = c.id; bridge.pushIdentityState(); activeChatContact = c; showChat = true } } label: { Label("Skapa självtest-kontakt (E2EE)", systemImage: "person.crop.circle.badge.checkmark") }.buttonStyle(.bordered)
+                        Button { let demoPeer = IdentityManager(ephemeral: true); IdentityManager.selfTestPeer = demoPeer; demoPeer.updateDisplayName("Testkontakt (E2EE)"); if let loop = RelayQueue.create(), case .success(let c) = store.importContact(from: demoPeer.inviteCode(inboxQueue: loop), loopback: true) { store.selectedContactID = c.id; bridge.pushIdentityState(); activeChatContact = c; showChat = true } } label: { Label("Skapa självtest-kontakt (E2EE)", systemImage: "person.crop.circle.badge.checkmark") }.buttonStyle(.bordered)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {

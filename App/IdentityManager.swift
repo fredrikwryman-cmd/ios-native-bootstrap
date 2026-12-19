@@ -2,12 +2,18 @@ import Foundation
 import CryptoKit
 import Security
 
+// ETAPP 10: the bundle now also hands over the queue the sharer will listen on for this pairing.
+// fetchToken is a secret, so an invite code is shown to one person and is not a public address.
 struct PublicContactBundle: Codable, Equatable {
     let v: Int
     let name: String
     let dhPub: String
     let sigPub: String
+    let inboxQueueId: String
+    let inboxFetchToken: String
     let sig: String
+
+    var inboxQueue: RelayQueue { RelayQueue(queueId: inboxQueueId, fetchToken: inboxFetchToken) }
 }
 
 final class IdentityManager: ObservableObject {
@@ -73,23 +79,27 @@ final class IdentityManager: ObservableObject {
         return SHA256.hash(data: combined).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
-    func publicBundle() throws -> PublicContactBundle {
+    func publicBundle(inboxQueue: RelayQueue) throws -> PublicContactBundle {
         let dhB64 = dhPrivateKey.publicKey.rawRepresentation.base64EncodedString()
         let sigB64 = sigPrivateKey.publicKey.rawRepresentation.base64EncodedString()
-        let payload = Data("rabbit-id-v1|\(displayName)|\(dhB64)|\(sigB64)".utf8)
+        let payload = Self.bundlePayload(name: displayName, dhPub: dhB64, sigPub: sigB64, queue: inboxQueue)
         let signature = try sigPrivateKey.signature(for: payload)
-        return PublicContactBundle(v: 1, name: displayName, dhPub: dhB64, sigPub: sigB64, sig: signature.base64EncodedString())
+        return PublicContactBundle(v: 2, name: displayName, dhPub: dhB64, sigPub: sigB64, inboxQueueId: inboxQueue.queueId, inboxFetchToken: inboxQueue.fetchToken, sig: signature.base64EncodedString())
     }
 
-    func inviteCode() -> String {
-        guard let bundle = try? publicBundle(),
+    func inviteCode(inboxQueue: RelayQueue) -> String {
+        guard let bundle = try? publicBundle(inboxQueue: inboxQueue),
               let json = try? JSONEncoder().encode(bundle) else { return "" }
         return Self.base64URLEncode(json)
     }
 
-    func inviteURL() -> URL? {
-        let code = inviteCode()
+    func inviteURL(inboxQueue: RelayQueue) -> URL? {
+        let code = inviteCode(inboxQueue: inboxQueue)
         return code.isEmpty ? nil : URL(string: "rabbit://contact?d=\(code)")
+    }
+
+    private static func bundlePayload(name: String, dhPub: String, sigPub: String, queue: RelayQueue) -> Data {
+        Data("rabbit-id-v2|\(name)|\(dhPub)|\(sigPub)|\(queue.queueId)|\(queue.fetchToken)".utf8)
     }
 
     static func verifyAndDecode(_ rawInput: String) -> PublicContactBundle? {
@@ -101,13 +111,13 @@ final class IdentityManager: ObservableObject {
         }
         guard let data = base64URLDecode(token),
               let bundle = try? JSONDecoder().decode(PublicContactBundle.self, from: data),
-              bundle.v == 1, !bundle.name.isEmpty,
+              bundle.v == 2, !bundle.name.isEmpty, bundle.inboxQueue.isConsistent,
               let sigPubData = Data(base64Encoded: bundle.sigPub),
               let dhPubData = Data(base64Encoded: bundle.dhPub),
               let sigData = Data(base64Encoded: bundle.sig),
               dhPubData.count == 32, sigPubData.count == 32,
               let sigPub = try? Curve25519.Signing.PublicKey(rawRepresentation: sigPubData) else { return nil }
-        let payload = Data("rabbit-id-v1|\(bundle.name)|\(bundle.dhPub)|\(bundle.sigPub)".utf8)
+        let payload = bundlePayload(name: bundle.name, dhPub: bundle.dhPub, sigPub: bundle.sigPub, queue: bundle.inboxQueue)
         return sigPub.isValidSignature(sigData, for: payload) ? bundle : nil
     }
 

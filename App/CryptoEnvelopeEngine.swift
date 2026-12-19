@@ -2,16 +2,47 @@ import Foundation
 import CryptoKit
 import Security
 
+// ETAPP 10: pairwise one-way queues. There are no global user IDs any more. A queue is addressed by
+// queueId = hex(SHA-256("rabbit-queue-v1" || fetchToken)) where fetchToken is 32 random bytes held
+// only by the queue's reader. Deriving the id from the token means the relay stores no authentication
+// material, there is nothing to register, and nobody can claim a queue ahead of its owner.
+struct RelayQueue: Codable, Equatable {
+    let queueId: String
+    let fetchToken: String          // base64, 32 bytes
+
+    static let domain = "rabbit-queue-v1"
+
+    static func create() -> RelayQueue? {
+        var raw = Data(count: 32)
+        let status = raw.withUnsafeMutableBytes { buf -> Int32 in
+            guard let base = buf.baseAddress else { return errSecParam }
+            return SecRandomCopyBytes(kSecRandomDefault, buf.count, base)
+        }
+        guard status == errSecSuccess else { return nil }
+        let token = raw.base64EncodedString()
+        raw.resetBytes(in: 0..<raw.count)
+        guard let id = queueId(forToken: token) else { return nil }
+        return RelayQueue(queueId: id, fetchToken: token)
+    }
+
+    static func queueId(forToken token: String) -> String? {
+        guard let raw = Data(base64Encoded: token), raw.count == 32 else { return nil }
+        var combined = Data(domain.utf8)
+        combined.append(raw)
+        return SHA256.hash(data: combined).map { String(format: "%02x", $0) }.joined()
+    }
+
+    var isConsistent: Bool { Self.queueId(forToken: fetchToken) == queueId }
+}
+
+// ETAPP 10: nothing on the wire identifies either party. The sender's keys and signature moved inside
+// the sealed payload, so the relay cannot tell who is talking to whom even if it keeps every envelope.
 struct EncryptedEnvelope: Codable, Equatable {
     let v: Int
     let envelopeID: String
     let kind: String
-    let recipientID: String
-    let senderDHPub: String
-    let senderSigPub: String
     let ephemeralPub: String
     let ciphertext: String
-    let signature: String
     let createdAt: TimeInterval
 }
 
@@ -24,6 +55,7 @@ struct DecryptedPayload: Equatable {
     let audioSamples: [Float]?
     let sampleRate: Double?
     let voiceProfile: String?
+    let replyQueue: RelayQueue?      // set on an introduction envelope
     let createdAt: TimeInterval
 }
 
@@ -88,20 +120,64 @@ enum PaddedEnvelopeFrame {
     }
 }
 
+// The payload inside the padded frame: a length-prefixed header carrying the sender's identity and
+// signature, followed by the message itself.
+//
+//   [2 bytes big-endian uint16 headerLength][header JSON][message JSON]
+//
+// The signature covers the envelope's own fields, the queue it is addressed to and a digest of the
+// message bytes, so an envelope cannot be replayed into another queue or have its message swapped.
+enum SignedPayloadFrame {
+    static let prefixBytes = 2
+    enum FrameError: Error { case malformed, headerTooLarge }
+
+    static func pack(header: Data, message: Data) throws -> Data {
+        guard header.count <= Int(UInt16.max) else { throw FrameError.headerTooLarge }
+        var out = Data(capacity: prefixBytes + header.count + message.count)
+        out.append(UInt8(truncatingIfNeeded: UInt16(header.count) >> 8))
+        out.append(UInt8(truncatingIfNeeded: UInt16(header.count)))
+        out.append(header)
+        out.append(message)
+        return out
+    }
+
+    static func unpack(_ payload: Data) throws -> (header: Data, message: Data) {
+        let bytes = [UInt8](payload)
+        guard bytes.count > prefixBytes else { throw FrameError.malformed }
+        let headerLength = Int(bytes[0]) << 8 | Int(bytes[1])
+        let messageStart = prefixBytes + headerLength
+        guard headerLength > 0, messageStart <= bytes.count else { throw FrameError.malformed }
+        return (Data(bytes[prefixBytes..<messageStart]), Data(bytes[messageStart...]))
+    }
+}
+
 final class CryptoEnvelopeEngine {
     enum EnvelopeError: Error { case invalidRecipientKey, invalidSignature, recipientMismatch, corruptedCiphertext, invalidPayload }
-    private struct InnerMessage: Codable { let kind: String; let text: String?; let pcm16Base64: String?; let sampleRate: Double?; let voiceProfile: String? }
+    private struct InnerMessage: Codable {
+        let kind: String
+        let text: String?
+        let pcm16Base64: String?
+        let sampleRate: Double?
+        let voiceProfile: String?
+        let replyQueueId: String?
+        let replyFetchToken: String?
+    }
+    private struct SignedHeader: Codable { let senderDHPub: String; let senderSigPub: String; let signature: String }
 
-    static func recipientID(forDHPubData dhData: Data, sigPubData sigData: Data) -> String {
-        IdentityManager.deriveRecipientID(dhPubData: dhData, sigPubData: sigData)
+    static func sealText(_ text: String, toQueue queueId: String, recipientDHPubBase64: String, recipientSigPubBase64: String, sender: IdentityManager = .shared) throws -> EncryptedEnvelope {
+        let inner = InnerMessage(kind: "text", text: text, pcm16Base64: nil, sampleRate: nil, voiceProfile: nil, replyQueueId: nil, replyFetchToken: nil)
+        return try seal(inner: inner, kind: "text", toQueue: queueId, recipientDHPubBase64: recipientDHPubBase64, recipientSigPubBase64: recipientSigPubBase64, sender: sender)
     }
 
-    static func sealText(_ text: String, to recipientDHPubBase64: String, recipientSigPubBase64: String, sender: IdentityManager = .shared) throws -> EncryptedEnvelope {
-        let inner = InnerMessage(kind: "text", text: text, pcm16Base64: nil, sampleRate: nil, voiceProfile: nil)
-        return try seal(inner: inner, kind: "text", to: recipientDHPubBase64, recipientSigPubBase64: recipientSigPubBase64, sender: sender)
+    // ETAPP 10: the introduction a scanner sends back so the sharer learns which queue to answer on.
+    // It travels as an ordinary text envelope, so the relay cannot tell an introduction from a message.
+    static func sealIntroduction(replyQueue: RelayQueue, toQueue queueId: String, recipientDHPubBase64: String, recipientSigPubBase64: String, sender: IdentityManager = .shared) throws -> EncryptedEnvelope {
+        // text carries the sender's display name, so the other side can show a name instead of a placeholder.
+        let inner = InnerMessage(kind: "intro", text: sender.displayName, pcm16Base64: nil, sampleRate: nil, voiceProfile: nil, replyQueueId: replyQueue.queueId, replyFetchToken: replyQueue.fetchToken)
+        return try seal(inner: inner, kind: "text", toQueue: queueId, recipientDHPubBase64: recipientDHPubBase64, recipientSigPubBase64: recipientSigPubBase64, sender: sender)
     }
 
-    static func sealVoice(samples: [Float], sampleRate: Double, profile: String, to recipientDHPubBase64: String, recipientSigPubBase64: String, sender: IdentityManager = .shared) throws -> EncryptedEnvelope {
+    static func sealVoice(samples: [Float], sampleRate: Double, profile: String, toQueue queueId: String, recipientDHPubBase64: String, recipientSigPubBase64: String, sender: IdentityManager = .shared) throws -> EncryptedEnvelope {
         guard !samples.isEmpty, (8_000...192_000).contains(sampleRate) else { throw EnvelopeError.invalidPayload }
         var pcm16 = Data(capacity: samples.count * 2)
         for s in samples {
@@ -109,14 +185,17 @@ final class CryptoEnvelopeEngine {
             var intVal = Int16(clamped * 32767.0).littleEndian
             withUnsafeBytes(of: &intVal) { pcm16.append(contentsOf: $0) }
         }
-        let inner = InnerMessage(kind: "voice", text: nil, pcm16Base64: pcm16.base64EncodedString(), sampleRate: sampleRate, voiceProfile: profile)
-        return try seal(inner: inner, kind: "voice", to: recipientDHPubBase64, recipientSigPubBase64: recipientSigPubBase64, sender: sender)
+        let inner = InnerMessage(kind: "voice", text: nil, pcm16Base64: pcm16.base64EncodedString(), sampleRate: sampleRate, voiceProfile: profile, replyQueueId: nil, replyFetchToken: nil)
+        pcm16.resetBytes(in: 0..<pcm16.count)
+        return try seal(inner: inner, kind: "voice", toQueue: queueId, recipientDHPubBase64: recipientDHPubBase64, recipientSigPubBase64: recipientSigPubBase64, sender: sender)
     }
-    private static func seal(inner: InnerMessage, kind: String, to recipientDHPubBase64: String, recipientSigPubBase64: String, sender: IdentityManager) throws -> EncryptedEnvelope {
+
+    private static func seal(inner: InnerMessage, kind: String, toQueue queueId: String, recipientDHPubBase64: String, recipientSigPubBase64: String, sender: IdentityManager) throws -> EncryptedEnvelope {
         guard let recipientPubData = Data(base64Encoded: recipientDHPubBase64), let recipientSigData = Data(base64Encoded: recipientSigPubBase64),
               recipientPubData.count == 32, recipientSigData.count == 32,
               let recipientPub = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: recipientPubData),
               (try? Curve25519.Signing.PublicKey(rawRepresentation: recipientSigData)) != nil else { throw EnvelopeError.invalidRecipientKey }
+        guard queueId.count == 64, queueId.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else { throw EnvelopeError.invalidPayload }
 
         let ephemeral = Curve25519.KeyAgreement.PrivateKey()
         let sharedSecret = try ephemeral.sharedSecretFromKeyAgreement(with: recipientPub)
@@ -125,8 +204,20 @@ final class CryptoEnvelopeEngine {
             using: SHA256.self, salt: Data("rabbit-e2ee-salt-v1|\(envelopeID)".utf8),
             sharedInfo: Data("rabbit-e2ee-chacha20poly1305|\(kind)".utf8), outputByteCount: 32
         )
+        let ephPubB64 = ephemeral.publicKey.rawRepresentation.base64EncodedString()
+        let ts = Date().timeIntervalSince1970
+
+        var message = try JSONEncoder().encode(inner)
+        defer { message.resetBytes(in: 0..<message.count) }
+        let authBytes = signaturePayload(v: 2, envelopeID: envelopeID, kind: kind, queueId: queueId, ephemeralPub: ephPubB64, createdAt: ts, messageDigest: SHA256.hash(data: message))
+        let header = try JSONEncoder().encode(SignedHeader(
+            senderDHPub: sender.dhPrivateKey.publicKey.rawRepresentation.base64EncodedString(),
+            senderSigPub: sender.sigPrivateKey.publicKey.rawRepresentation.base64EncodedString(),
+            signature: try sender.sigPrivateKey.signature(for: authBytes).base64EncodedString()
+        ))
+
         // ETAPP 09: pad to a fixed bucket, seal it, then wipe the plaintext frame from RAM at once.
-        var payload = try JSONEncoder().encode(inner)
+        var payload = try SignedPayloadFrame.pack(header: header, message: message)
         defer { payload.resetBytes(in: 0..<payload.count) }
         var frame = try PaddedEnvelopeFrame.pad(payload)
         let cipherB64: String
@@ -137,24 +228,12 @@ final class CryptoEnvelopeEngine {
             frame.resetBytes(in: 0..<frame.count)
             throw error
         }
-        let recID = recipientID(forDHPubData: recipientPubData, sigPubData: recipientSigData)
-        let senderDHB64 = sender.dhPrivateKey.publicKey.rawRepresentation.base64EncodedString()
-        let senderSigB64 = sender.sigPrivateKey.publicKey.rawRepresentation.base64EncodedString()
-        let ephPubB64 = ephemeral.publicKey.rawRepresentation.base64EncodedString()
-        let ts = Date().timeIntervalSince1970
-        let authBytes = signaturePayload(v: 1, envelopeID: envelopeID, kind: kind, recipientID: recID, senderDHPub: senderDHB64, senderSigPub: senderSigB64, ephemeralPub: ephPubB64, ciphertext: cipherB64, createdAt: ts)
-        let sig = try sender.sigPrivateKey.signature(for: authBytes).base64EncodedString()
-        return EncryptedEnvelope(v: 1, envelopeID: envelopeID, kind: kind, recipientID: recID, senderDHPub: senderDHB64, senderSigPub: senderSigB64, ephemeralPub: ephPubB64, ciphertext: cipherB64, signature: sig, createdAt: ts)
+        return EncryptedEnvelope(v: 2, envelopeID: envelopeID, kind: kind, ephemeralPub: ephPubB64, ciphertext: cipherB64, createdAt: ts)
     }
 
-    static func open(_ envelope: EncryptedEnvelope, expectedSenderSigPubBase64: String? = nil, recipient: IdentityManager = .shared) throws -> DecryptedPayload {
-        guard envelope.v == 1 else { throw EnvelopeError.invalidPayload }
-        guard envelope.recipientID == recipient.recipientID else { throw EnvelopeError.recipientMismatch }
-        if let expected = expectedSenderSigPubBase64, expected != envelope.senderSigPub { throw EnvelopeError.invalidSignature }
-        guard let senderSigData = Data(base64Encoded: envelope.senderSigPub), let sigData = Data(base64Encoded: envelope.signature),
-              let senderSigKey = try? Curve25519.Signing.PublicKey(rawRepresentation: senderSigData) else { throw EnvelopeError.invalidSignature }
-        let authBytes = signaturePayload(v: envelope.v, envelopeID: envelope.envelopeID, kind: envelope.kind, recipientID: envelope.recipientID, senderDHPub: envelope.senderDHPub, senderSigPub: envelope.senderSigPub, ephemeralPub: envelope.ephemeralPub, ciphertext: envelope.ciphertext, createdAt: envelope.createdAt)
-        guard senderSigKey.isValidSignature(sigData, for: authBytes) else { throw EnvelopeError.invalidSignature }
+    // The queue the envelope arrived in is part of what was signed, so it has to be passed back in.
+    static func open(_ envelope: EncryptedEnvelope, fromQueue queueId: String, expectedSenderSigPubBase64: String? = nil, recipient: IdentityManager = .shared) throws -> DecryptedPayload {
+        guard envelope.v == 2 else { throw EnvelopeError.invalidPayload }
         guard let ephData = Data(base64Encoded: envelope.ephemeralPub), let ephPub = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: ephData),
               let combinedData = Data(base64Encoded: envelope.ciphertext), let sealedBox = try? ChaChaPoly.SealedBox(combined: combinedData) else { throw EnvelopeError.corruptedCiphertext }
         let sharedSecret = try recipient.dhPrivateKey.sharedSecretFromKeyAgreement(with: ephPub)
@@ -169,20 +248,41 @@ final class CryptoEnvelopeEngine {
         var payload: Data
         do { payload = try PaddedEnvelopeFrame.unpad(frame) } catch { throw EnvelopeError.corruptedCiphertext }
         defer { payload.resetBytes(in: 0..<payload.count) }
-        let inner = try JSONDecoder().decode(InnerMessage.self, from: payload)
-        if inner.kind == "text" {
+
+        // ETAPP 10: the sender proves who it is from inside the ciphertext, after decryption.
+        var header: Data, message: Data
+        do { (header, message) = try SignedPayloadFrame.unpack(payload) } catch { throw EnvelopeError.corruptedCiphertext }
+        defer { message.resetBytes(in: 0..<message.count) }
+        guard let signed = try? JSONDecoder().decode(SignedHeader.self, from: header),
+              let senderSigData = Data(base64Encoded: signed.senderSigPub), let sigData = Data(base64Encoded: signed.signature),
+              Data(base64Encoded: signed.senderDHPub)?.count == 32,
+              let senderSigKey = try? Curve25519.Signing.PublicKey(rawRepresentation: senderSigData) else { throw EnvelopeError.invalidSignature }
+        if let expected = expectedSenderSigPubBase64, expected != signed.senderSigPub { throw EnvelopeError.invalidSignature }
+        let authBytes = signaturePayload(v: envelope.v, envelopeID: envelope.envelopeID, kind: envelope.kind, queueId: queueId, ephemeralPub: envelope.ephemeralPub, createdAt: envelope.createdAt, messageDigest: SHA256.hash(data: message))
+        guard senderSigKey.isValidSignature(sigData, for: authBytes) else { throw EnvelopeError.invalidSignature }
+
+        let inner = try JSONDecoder().decode(InnerMessage.self, from: message)
+        switch inner.kind {
+        case "text":
             guard let txt = inner.text else { throw EnvelopeError.invalidPayload }
-            return DecryptedPayload(envelopeID: envelope.envelopeID, kind: "text", senderDHPub: envelope.senderDHPub, senderSigPub: envelope.senderSigPub, text: txt, audioSamples: nil, sampleRate: nil, voiceProfile: nil, createdAt: envelope.createdAt)
-        } else if inner.kind == "voice" {
+            return DecryptedPayload(envelopeID: envelope.envelopeID, kind: "text", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: txt, audioSamples: nil, sampleRate: nil, voiceProfile: nil, replyQueue: nil, createdAt: envelope.createdAt)
+        case "intro":
+            guard let qid = inner.replyQueueId, let tok = inner.replyFetchToken else { throw EnvelopeError.invalidPayload }
+            let queue = RelayQueue(queueId: qid, fetchToken: tok)
+            guard queue.isConsistent else { throw EnvelopeError.invalidPayload }
+            return DecryptedPayload(envelopeID: envelope.envelopeID, kind: "intro", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: inner.text, audioSamples: nil, sampleRate: nil, voiceProfile: nil, replyQueue: queue, createdAt: envelope.createdAt)
+        case "voice":
             guard let b64 = inner.pcm16Base64, let pcmData = Data(base64Encoded: b64), pcmData.count % 2 == 0, let rate = inner.sampleRate else { throw EnvelopeError.invalidPayload }
             var floats: [Float] = []; floats.reserveCapacity(pcmData.count / 2)
             pcmData.withUnsafeBytes { rawBuf in let ptr = rawBuf.bindMemory(to: Int16.self); for i in 0..<ptr.count { floats.append(Float(Int16(littleEndian: ptr[i])) / 32767.0) } }
-            return DecryptedPayload(envelopeID: envelope.envelopeID, kind: "voice", senderDHPub: envelope.senderDHPub, senderSigPub: envelope.senderSigPub, text: nil, audioSamples: floats, sampleRate: rate, voiceProfile: inner.voiceProfile ?? "dimma", createdAt: envelope.createdAt)
-        } else { throw EnvelopeError.invalidPayload }
+            return DecryptedPayload(envelopeID: envelope.envelopeID, kind: "voice", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: nil, audioSamples: floats, sampleRate: rate, voiceProfile: inner.voiceProfile ?? "dimma", replyQueue: nil, createdAt: envelope.createdAt)
+        default: throw EnvelopeError.invalidPayload
+        }
     }
 
-    private static func signaturePayload(v: Int, envelopeID: String, kind: String, recipientID: String, senderDHPub: String, senderSigPub: String, ephemeralPub: String, ciphertext: String, createdAt: TimeInterval) -> Data {
-        Data("rabbit-env-v\(v)|\(envelopeID)|\(kind)|\(recipientID)|\(senderDHPub)|\(senderSigPub)|\(ephemeralPub)|\(ciphertext)|\(String(format: "%.6f", createdAt))".utf8)
+    private static func signaturePayload(v: Int, envelopeID: String, kind: String, queueId: String, ephemeralPub: String, createdAt: TimeInterval, messageDigest: SHA256Digest) -> Data {
+        let digest = messageDigest.map { String(format: "%02x", $0) }.joined()
+        return Data("rabbit-env-v\(v)|\(envelopeID)|\(kind)|\(queueId)|\(ephemeralPub)|\(String(format: "%.6f", createdAt))|\(digest)".utf8)
     }
 }
 
@@ -203,12 +303,16 @@ enum RelayError: Error, LocalizedError {
 final class RelayClient {
     static let shared = RelayClient()
     static let maxPayloadBytes = 90_112   // ETAPP 09: samma tak som serverns RELAY_MAX_BYTES
+    static let fetchBatchMax = 32         // ETAPP 10: serverns RELAY_FETCH_BATCH_MAX
     private let baseURL: URL
     private let session: URLSession
-    private struct SendRequest: Encodable { let envelope: EncryptedEnvelope }
+    private struct SendRequest: Encodable { let queueId: String; let envelope: EncryptedEnvelope }
     private struct SendResponse: Decodable { let ok: Bool; let envelopeID: String }
-    struct FetchRequest: Codable, Equatable { let recipientID: String; let dhPub: String; let sigPub: String; let timestamp: Int; let signature: String }
+    struct FetchRequest: Codable, Equatable { let queueId: String; let fetchToken: String }
+    private struct BatchRequest: Encodable { let queues: [FetchRequest] }
     private struct FetchResponse: Decodable { let ok: Bool; let envelopes: [EncryptedEnvelope] }
+    private struct BatchQueue: Decodable { let queueId: String; let envelopes: [EncryptedEnvelope] }
+    private struct BatchResponse: Decodable { let ok: Bool; let queues: [BatchQueue] }
 
     init(baseURL: URL = URL(string: "https://rabbitnotes.se")!) {
         self.baseURL = baseURL
@@ -217,44 +321,57 @@ final class RelayClient {
         self.session = URLSession(configuration: cfg)
     }
 
-    func send(_ envelope: EncryptedEnvelope) async throws {
-        let body = try JSONEncoder().encode(SendRequest(envelope: envelope))
-                if body.count - Self.maxPayloadBytes > 0 { throw RelayError.payloadTooLarge }
-        var req = URLRequest(url: baseURL.appendingPathComponent("api/relay/send"))
+    private func post(_ path: String, _ body: Data) async throws -> (Data, Int) {
+        var req = URLRequest(url: baseURL.appendingPathComponent(path))
         req.httpMethod = "POST"; req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.httpBody = body
         let (data, response): (Data, URLResponse)
         do { (data, response) = try await session.data(for: req) } catch { throw RelayError.networkFailure }
         guard let http = response as? HTTPURLResponse else { throw RelayError.networkFailure }
-        switch http.statusCode {
+        return (data, http.statusCode)
+    }
+
+    func send(_ envelope: EncryptedEnvelope, toQueue queueId: String) async throws {
+        let body = try JSONEncoder().encode(SendRequest(queueId: queueId, envelope: envelope))
+        if body.count - Self.maxPayloadBytes > 0 { throw RelayError.payloadTooLarge }
+        let (data, status) = try await post("api/relay/send", body)
+        switch status {
         case 200:
             guard (try? JSONDecoder().decode(SendResponse.self, from: data))?.ok == true else { throw RelayError.rejected(200) }
         case 413: throw RelayError.payloadTooLarge
         case 429: throw RelayError.mailboxFull
         case 503: throw RelayError.relayFull
-        default: throw RelayError.rejected(http.statusCode)
+        default: throw RelayError.rejected(status)
         }
     }
 
-    func buildFetchBody(identity: IdentityManager = .shared, now: Int = Int(Date().timeIntervalSince1970)) throws -> Data {
-        let recID = identity.recipientID
-        let dhB64 = identity.dhPrivateKey.publicKey.rawRepresentation.base64EncodedString()
-        let sigB64 = identity.sigPrivateKey.publicKey.rawRepresentation.base64EncodedString()
-        let sig = try identity.sigPrivateKey.signature(for: Data("rabbit-fetch-v1|\(recID)|\(dhB64)|\(now)".utf8)).base64EncodedString()
-        return try JSONEncoder().encode(FetchRequest(recipientID: recID, dhPub: dhB64, sigPub: sigB64, timestamp: now, signature: sig))
+    func buildFetchBody(queue: RelayQueue) throws -> Data {
+        try JSONEncoder().encode(FetchRequest(queueId: queue.queueId, fetchToken: queue.fetchToken))
     }
 
-    func fetch(identity: IdentityManager = .shared) async throws -> [EncryptedEnvelope] {
-        var req = URLRequest(url: baseURL.appendingPathComponent("api/relay/fetch"))
-        req.httpMethod = "POST"; req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.httpBody = try buildFetchBody(identity: identity)
-        let (data, response): (Data, URLResponse)
-        do { (data, response) = try await session.data(for: req) } catch { throw RelayError.networkFailure }
-        guard let http = response as? HTTPURLResponse else { throw RelayError.networkFailure }
-        switch http.statusCode {
+    func fetch(queue: RelayQueue) async throws -> [EncryptedEnvelope] {
+        let (data, status) = try await post("api/relay/fetch", try buildFetchBody(queue: queue))
+        switch status {
         case 200:
             guard let decoded = try? JSONDecoder().decode(FetchResponse.self, from: data), decoded.ok else { throw RelayError.rejected(200) }
             return decoded.envelopes
         case 401: throw RelayError.unauthorized
-        default: throw RelayError.rejected(http.statusCode)
+        default: throw RelayError.rejected(status)
+        }
+    }
+
+    // ETAPP 10: one request drains up to 32 queues, so the number of requests a phone makes no longer
+    // reveals how many contacts it has. Answers are keyed by queue so the caller knows what came from where.
+    func fetchBatch(queues: [RelayQueue]) async throws -> [String: [EncryptedEnvelope]] {
+        guard !queues.isEmpty else { return [:] }
+        let slice = Array(queues.prefix(Self.fetchBatchMax))
+        let body = try JSONEncoder().encode(BatchRequest(queues: slice.map { FetchRequest(queueId: $0.queueId, fetchToken: $0.fetchToken) }))
+        let (data, status) = try await post("api/relay/fetch-batch", body)
+        switch status {
+        case 200:
+            guard let decoded = try? JSONDecoder().decode(BatchResponse.self, from: data), decoded.ok else { throw RelayError.rejected(200) }
+            return Dictionary(decoded.queues.map { ($0.queueId, $0.envelopes) }, uniquingKeysWith: { a, _ in a })
+        case 401: throw RelayError.unauthorized
+        default: throw RelayError.rejected(status)
         }
     }
 }
