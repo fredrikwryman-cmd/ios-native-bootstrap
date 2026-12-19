@@ -574,17 +574,30 @@ function addNote(opts, animate = true) {
   return n;
 }
 
-function setNoteState(id, state) {
-  const n = notes[id]; if (!n || n.state === state) return;
+function setNoteState(id, state, generation) {
+  const n = notes[id]; if (!n) return;
+  if (Number.isSafeInteger(generation)) {
+    if (generation < (n.generation || 0)) return;
+    if (generation === (n.generation || 0) && n.state === state) return;
+    n.generation = generation;
+  }
+  if (n.state === state) return;
+  if (n.statusTimer) clearTimeout(n.statusTimer);
+  if (n.statusAnimation) n.statusAnimation.cancel();
+  n.statusToken = (n.statusToken || 0) + 1;
+  const token = n.statusToken;
   const el = n.el, card = el.firstElementChild;
   card.classList.add('shred');
-  setTimeout(() => {
+  n.statusTimer = setTimeout(() => {
+    if (notes[id] !== n || n.statusToken !== token) return;
+    n.statusTimer = null;
     const h0 = el.offsetHeight;
     n.state = state; n.closedAt = now();
     el.innerHTML = noteHTML(n);
     const h1 = el.offsetHeight;
     el.style.overflow = 'hidden';
-    el.animate([{ height: h0 + 'px' }, { height: h1 + 'px' }], { duration: 520, easing: 'cubic-bezier(.32,.72,0,1)' }).onfinish = () => el.style.overflow = '';
+    n.statusAnimation = el.animate([{ height: h0 + 'px' }, { height: h1 + 'px' }], { duration: 520, easing: 'cubic-bezier(.32,.72,0,1)' });
+    n.statusAnimation.onfinish = () => { if (n.statusToken === token) el.style.overflow = ''; n.statusAnimation = null; };
   }, 380);
 }
 
@@ -624,6 +637,7 @@ async function alexReply(text) {
 
 /* ---------- Composer ---------- */
 let mode = 'text', ttl = '24 h', busy = false;
+let pendingNoteMeta = null;
 function setMode(m) {
   mode = m; composer.dataset.mode = m;
   const nb = $('#noteBtn');
@@ -676,7 +690,13 @@ async function submit() {
   busy = true;
   const enc = $('[data-step="enc"]'), snd = $('[data-step="send"]');
   enc.className = 'active'; snd.className = '';
+  pendingNoteMeta = { ttl, password: usePw };
   nativeSend({ action: 'create', text, ttl: ({'1 h':'1h','24 h':'24h','7 d':'7d','30 d':'30d'})[ttl] || '24h', protected: usePw, password: pw });
+  // The bridge receives its own message copy. Clear both editable fields immediately.
+  clearField();
+  $('#pwInput').value = '';
+  $('#pwToggle').checked = false;
+  $('#pwInput').disabled = true;
 
 }
 function clearField() { msg.value = ''; autosize(); }
@@ -688,22 +708,24 @@ function nativeSend(payload) {
 window.rabbitNativeEvent = function(event) {
   const enc = $('[data-step="enc"]'), snd = $('[data-step="send"]');
   if (event.event === 'created') {
-    const n = addNote({ id: event.id, native: true, from: 'out', ttl, password: $('#pwToggle').checked, fresh: true });
+    const n = addNote({ id: event.id, native: true, from: 'out', ttl: pendingNoteMeta?.ttl || '24 h', password: !!pendingNoteMeta?.password, fresh: true });
+    pendingNoteMeta = null;
     notes[event.id] = n;
     clearField(); $('#pwToggle').checked = false; $('#pwInput').value = ''; $('#pwInput').disabled = true;
     enc.className = 'done'; snd.className = 'done';
     toast('Anteckning skapad · inte levererad till någon', I.lock);
     busy = false; setTimeout(() => { enc.className = ''; snd.className = ''; }, 900);
   } else if (event.event === 'createError' || event.event === 'createUncertain') {
-    busy = false; enc.className = ''; snd.className = '';
+    busy = false; pendingNoteMeta = null; clearField(); $('#pwInput').value = '';
+    enc.className = ''; snd.className = '';
     toast(event.message, I.info);
   } else if (event.event === 'status') {
     const n = notes[event.id];
-    if (n?.native) setNoteState(event.id, event.status);
+    if (n?.native) setNoteState(event.id, event.status, event.generation);
   } else if (event.event === 'revokeError') {
     const n = notes[event.id];
     const button = n?.el?.querySelector('[data-revoke]');
-    if (button) { button.disabled = false; button.classList.remove('confirm'); button.textContent = 'Återkalla'; }
+    if (button && (!Number.isSafeInteger(event.generation) || event.generation >= (n.generation || 0))) { button.disabled = false; button.classList.remove('confirm'); button.textContent = 'Återkalla'; }
     toast(event.message, I.info);
   }
 };
