@@ -730,74 +730,103 @@ window.rabbitNativeEvent = function(event) {
   }
 };
 
-/* ---------- Voice Shield ---------- */
+/* ---------- Voice Shield: native, fail-closed ---------- */
 const mic = $('#mic'), vs = $('#vs'), island = $('#island');
 const wave = $('#vsWave'); wave.innerHTML = '<i></i>'.repeat(34);
 const waveBars = $$('i', wave);
-let rec = null;
-function setVState(s) {
-  rec.state = s; vs.dataset.s = s; island.dataset.s = s;
-  mic.classList.toggle('muted', s === 'muted');
-  $('#islLabel').textContent = { muted: 'Tystad', preview: 'Förhandsvisar', tx: 'Röstskydd' }[s];
-  $('#vsHint').textContent = { muted: 'Mikrofonen är tystad · släpp för att avbryta', preview: 'Förhandsvisar röstfilter · håll kvar för att spela in', tx: 'Släpp för att skicka · ← dra för att tysta' }[s];
-}
+let rec = null, pendingVoiceCommit = false, activeVoiceButton = null;
+const nativeAudio = action => window.webkit?.messageHandlers?.rabbitAudio?.postMessage(action);
 const fmt = ms => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+function setVState(state) {
+  if (!rec) return;
+  rec.state = state; vs.dataset.s = state; island.dataset.s = state;
+  mic.classList.toggle('muted', state === 'muted');
+  $('#islLabel').textContent = { muted: 'Tystad', preview: 'Förhandsvisar', tx: 'Röstskydd' }[state];
+  $('#vsHint').textContent = { muted: 'Mikrofonen är tystad · släpp för att avbryta', preview: 'Förhandsvisar röstfilter · håll kvar för att spela in', tx: 'Släpp för att spara lokalt · ← dra för att avbryta' }[state];
+}
 function startRec(x) {
-  if (rec) return;
-  rec = { x0: x, t0: Date.now(), txStart: 0, state: 'preview', dragMuted: false };
+  if (rec || pendingVoiceCommit) return;
+  if (!window.webkit?.messageHandlers?.rabbitAudio) return toast('Native ljudkedja saknas', I.info);
+  rec = { x0: x, t0: Date.now(), txStart: 0, state: 'preview', ready: false, cancelled: false };
   mic.classList.add('holding'); vs.classList.add('show'); island.classList.add('live');
   setVState('preview');
+  nativeAudio({ action: 'startRecording' });
   rec.iv = setInterval(() => {
-    const el = Date.now() - rec.t0;
-    if (rec.state === 'preview' && el > 900 && !rec.dragMuted) { rec.txStart = Date.now(); setVState('tx'); }
-    const recMs = rec.txStart ? Date.now() - rec.txStart : 0;
-    $('#vsTime').textContent = $('#islTime').textContent = fmt(recMs);
-    waveBars.forEach((b, i) => {
-      const base = rec.state === 'tx' ? 8 + Math.random() * 34 : 4 + Math.abs(Math.sin(el / 220 + i / 3)) * 12;
-      b.style.height = base + 'px';
-    });
+    if (!rec) return;
+    const elapsed = Date.now() - rec.t0;
+    if (rec.ready && rec.state === 'preview' && elapsed > 900) {
+      rec.txStart = Date.now(); setVState('tx');
+    }
+    const duration = rec.txStart ? Date.now() - rec.txStart : 0;
+    $('#vsTime').textContent = $('#islTime').textContent = fmt(duration);
+    waveBars.forEach((bar, i) => { bar.style.height = (4 + Math.abs(Math.sin(elapsed / 220 + i / 3)) * 12) + 'px'; });
   }, 90);
 }
 function moveRec(x) {
   if (!rec) return;
-  const muted = x - rec.x0 < -50;
-  if (muted && rec.state !== 'muted') { rec.prev = rec.state; rec.dragMuted = true; setVState('muted'); }
-  else if (!muted && rec.state === 'muted') { rec.dragMuted = false; setVState(rec.txStart ? 'tx' : 'preview'); }
+  if (x - rec.x0 < -50 && !rec.cancelled) {
+    rec.cancelled = true;
+    setVState('muted');
+    nativeAudio({ action: 'cancelRecording' });
+  }
 }
 function endRec() {
   if (!rec) return;
   clearInterval(rec.iv);
-  const { state, txStart } = rec, dur = txStart ? Date.now() - txStart : 0;
+  const { state, txStart, ready, cancelled } = rec;
+  const duration = txStart ? Date.now() - txStart : 0;
   rec = null;
   mic.classList.remove('holding', 'muted'); vs.classList.remove('show'); island.classList.remove('live');
-  if (state === 'muted') return toast('Inspelningen avbröts', I.ban);
-  if (state === 'preview' || dur < 600) return toast('Håll kvar längre för att spela in', I.info);
-  addVoice(Math.max(1, Math.round(dur / 1000)));
-  later(() => alexReply(), 400);
+  if (cancelled || state !== 'tx' || duration < 600 || !ready) {
+    nativeAudio({ action: 'cancelRecording' });
+    return toast('Inspelningen avbröts', I.ban);
+  }
+  pendingVoiceCommit = true;
+  nativeAudio({ action: 'stopAndCommitRecording' });
 }
 mic.addEventListener('pointerdown', e => { e.preventDefault(); mic.setPointerCapture(e.pointerId); startRec(e.clientX); });
 mic.addEventListener('pointermove', e => moveRec(e.clientX));
 mic.addEventListener('pointerup', endRec);
-mic.addEventListener('pointercancel', endRec);
+mic.addEventListener('pointercancel', () => { if (rec) { rec.cancelled = true; endRec(); } });
 mic.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); startRec(0); } });
 mic.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') endRec(); });
 mic.addEventListener('contextmenu', e => e.preventDefault());
 
-function addVoice(secs) {
+function addVoice(secs, clipId) {
+  if (!clipId) return;
   const bars = Array.from({ length: 28 }, () => `<i style="height:${4 + Math.random() * 18}px"></i>`).join('');
-  const r = row('out', `<div class="voice"><button class="v-play" aria-label="Spela upp röstmeddelande">${I.play}</button><div class="v-body"><div class="v-bars">${bars}</div><div class="v-meta"><span>${I.shield}Röstskydd · Dimma</span><span class="v-dur">${fmt(secs * 1000)}</span></div></div></div>`);
-  const btn = $('.v-play', r), bs = $$('.v-bars i', r);
-  let iv = null, p = 0;
+  const r = row('out', `<div class="voice"><button class="v-play" aria-label="Spela upp röstmeddelande">${I.play}</button><div class="v-body"><div class="v-bars">${bars}</div><div class="v-meta"><span>${I.shield}Röstskydd · Dimma · lokalt</span><span class="v-dur">${fmt(secs * 1000)}</span></div></div></div>`);
+  const btn = $('.v-play', r);
   btn.addEventListener('click', () => {
-    if (iv) { clearInterval(iv); iv = null; btn.innerHTML = I.play; return; }
-    btn.innerHTML = I.pause; btn.setAttribute('aria-label', 'Pausa');
-    const stepMs = (secs * 1000) / bs.length;
-    iv = setInterval(() => {
-      if (p >= bs.length) { clearInterval(iv); iv = null; p = 0; bs.forEach(b => b.classList.remove('on')); btn.innerHTML = I.play; btn.setAttribute('aria-label', 'Spela upp röstmeddelande'); return; }
-      bs[p++].classList.add('on');
-    }, stepMs);
+    if (activeVoiceButton === btn) {
+      nativeAudio({ action: 'stopVoiceClip' });
+      btn.innerHTML = I.play;
+      activeVoiceButton = null;
+    } else {
+      if (activeVoiceButton) activeVoiceButton.innerHTML = I.play;
+      activeVoiceButton = btn;
+      btn.innerHTML = I.pause;
+      nativeAudio({ action: 'playVoiceClip', clipId });
+    }
   });
 }
+window.rabbitNativeAudioEvent = event => {
+  if (event.event === 'audioReady') {
+    if (rec && !rec.cancelled) rec.ready = true;
+    else nativeAudio({ action: 'cancelRecording' });
+  } else if (event.event === 'audioCommitted') {
+    pendingVoiceCommit = false;
+    addVoice(event.duration, event.clipId);
+    toast('Röstskyddat klipp sparat lokalt · inte skickat', I.shield);
+  } else if (event.event === 'audioError') {
+    pendingVoiceCommit = false;
+    if (rec) { rec.cancelled = true; endRec(); }
+    if (activeVoiceButton) { activeVoiceButton.innerHTML = I.play; activeVoiceButton = null; }
+    toast(event.message || 'Ljudkedjan blockerades', I.ban);
+  } else if (event.event === 'audioStopped') {
+    if (activeVoiceButton) { activeVoiceButton.innerHTML = I.play; activeVoiceButton = null; }
+  }
+};
 
 /* ---------- One-Time Note Reader sheet ---------- */
 const sheet = $('#sheet'), body = $('#sheetBody');
