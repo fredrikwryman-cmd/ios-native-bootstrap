@@ -6,9 +6,16 @@ import WebKit
 final class StudioBridge: ObservableObject {
     weak var webView: WKWebView?
     @Published var reader: StudioReaderRoute?
-    private var notes: [String: (url: URL, revoke: String)] = [:]
+    private struct NoteEntry {
+        let url: URL
+        let revoke: String
+        var generation: UInt64 = 0
+        var inFlight = false
+        var terminal = false
+    }
+    private var notes: [String: NoteEntry] = [:]
     private var pendingCreate = false
-    private var pendingRevoke = Set<String>()
+    private var activeReaderID: String?
 
     func handle(_ message: WKScriptMessage) {
         guard let payload = message.body as? [String: Any],
@@ -23,10 +30,11 @@ final class StudioBridge: ObservableObject {
             pendingCreate = true
             Task {
                 defer { pendingCreate = false }
+                // The input is scoped to this task; no plaintext/password is retained in bridge state.
                 do {
                     let result = try await NativeNotesAPI.create(text: text, password: protected ? password : nil, ttl: ttl)
                     let id = UUID().uuidString
-                    notes[id] = (result.readURL, result.revokeFragment)
+                    notes[id] = NoteEntry(url: result.readURL, revoke: result.revokeFragment)
                     send(["event": "created", "id": id, "expiresAt": result.expiresAt.timeIntervalSince1970])
                 } catch NotesAPIError.rejected(let status) {
                     send(["event": "createError", "message": "Servern avvisade anteckningen (HTTP \(status))."])
@@ -35,38 +43,70 @@ final class StudioBridge: ObservableObject {
                 }
             }
         case "open":
-            guard let id = payload["id"] as? String,
-                  let note = notes[id], reader == nil else { return }
-            reader = StudioReaderRoute(id: id, url: note.url)
+            guard let id = payload["id"] as? String, reader == nil,
+                  var note = notes[id], !note.inFlight, !note.terminal else { return }
+            note.generation &+= 1
+            note.inFlight = true
+            notes[id] = note
+            activeReaderID = id
+            reader = StudioReaderRoute(id: id, url: note.url, generation: note.generation)
         case "revoke":
-            guard let id = payload["id"] as? String, let note = notes[id],
-                  !pendingRevoke.contains(id) else { return }
-            pendingRevoke.insert(id)
+            guard let id = payload["id"] as? String, reader?.id != id,
+                  var note = notes[id], !note.inFlight, !note.terminal else { return }
+            note.generation &+= 1
+            note.inFlight = true
+            notes[id] = note
+            let generation = note.generation
+            let fragment = note.revoke
             Task {
-                defer { pendingRevoke.remove(id) }
                 do {
-                    try await NativeNotesAPI.revoke(note.revoke)
-                    notes.removeValue(forKey: id)
-                    send(["event": "status", "id": id, "status": "revoked"])
+                    try await NativeNotesAPI.revoke(fragment)
+                    guard var current = notes[id], current.generation == generation,
+                          current.inFlight, !current.terminal else { return }
+                    current.inFlight = false
+                    current.terminal = true
+                    notes[id] = current
+                    send(["event": "status", "id": id, "status": "revoked", "generation": generation])
                 } catch {
-                    send(["event": "revokeError", "id": id, "message": "Återkallelsen kunde inte bekräftas. Försök igen manuellt."])
+                    guard var current = notes[id], current.generation == generation,
+                          current.inFlight, !current.terminal else { return }
+                    current.inFlight = false
+                    notes[id] = current
+                    send(["event": "revokeError", "id": id, "generation": generation,
+                          "message": "Återkallelsen kunde inte bekräftas. Försök igen manuellt."])
                 }
             }
         default: break
         }
     }
 
-    func outcome(_ id: String, _ outcome: ReaderCardOutcome) {
+    func outcome(_ id: String, generation: UInt64, _ outcome: ReaderCardOutcome) {
+        guard var note = notes[id], note.generation == generation,
+              note.inFlight, !note.terminal, activeReaderID == id else { return }
         switch outcome {
         case .opened:
-            notes.removeValue(forKey: id)
-            send(["event": "status", "id": id, "status": "opened"])
+            note.terminal = true
+            note.inFlight = false
+            notes[id] = note
+            send(["event": "status", "id": id, "status": "opened", "generation": generation])
         case .unavailable:
-            notes.removeValue(forKey: id)
-            send(["event": "status", "id": id, "status": "unavailable"])
+            note.terminal = true
+            note.inFlight = false
+            notes[id] = note
+            send(["event": "status", "id": id, "status": "unavailable", "generation": generation])
         case .uncertain:
-            send(["event": "status", "id": id, "status": "uncertain"])
+            // Reader stays open until dismissal. Never permit a parallel revoke.
+            send(["event": "status", "id": id, "status": "uncertain", "generation": generation])
         }
+    }
+
+    func readerDismissed() {
+        guard let id = activeReaderID else { return }
+        activeReaderID = nil
+        guard var note = notes[id], note.inFlight else { return }
+        note.inFlight = false
+        notes[id] = note
+        // Dismissal without opening leaves the sealed card untouched.
     }
 
     private func send(_ payload: [String: Any]) {
@@ -80,6 +120,7 @@ final class StudioBridge: ObservableObject {
 struct StudioReaderRoute: Identifiable {
     let id: String
     let url: URL
+    let generation: UInt64
 }
 
 struct StudioRoot: View {
@@ -97,9 +138,9 @@ struct StudioRoot: View {
                 .tabItem { Label("Native", systemImage: "lock.shield") }
                 .tag(Tab.native)
         }
-        .sheet(item: $bridge.reader) { route in
+        .sheet(item: $bridge.reader, onDismiss: { bridge.readerDismissed() }) { route in
             NativeNoteReader(url: route.url) { outcome in
-                bridge.outcome(route.id, outcome)
+                bridge.outcome(route.id, generation: route.generation, outcome)
             }
         }
     }
