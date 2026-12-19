@@ -572,10 +572,17 @@ struct StealthLockTests {
         // Punkterna ligger dar fingret faktiskt drar: raden i mitten gar rakt genom mitten.
         let topLeftCell = UnlockGesture(points: [CGPoint(x: 0.05, y: 0.05)])
         precondition(topLeftCell == nil, "FAIL: en enda punkt ar ingen bana")
-        let middleRow = UnlockGesture(points: (0..<30).map { CGPoint(x: Double($0) / 30.0, y: 0.5) })
-        precondition(middleRow?.cells == [3, 4, 5], "FAIL: mittenraden ska vara cell 3, 4 och 5, var \(middleRow?.cells.map { String($0) }.joined(separator: ",") ?? "nil")")
-        let diagonal = UnlockGesture(points: (0..<30).map { CGPoint(x: Double($0) / 30.0, y: Double($0) / 30.0) })
-        precondition(diagonal?.cells == [0, 4, 8], "FAIL: diagonalen ska vara 0, 4, 8")
+        // En rad eller en diagonal ar bara tre rutor pa ett 3 x 3-rutnat, och minimilangden ar fyra.
+        // Banorna vander darfor ned i sista rutan, sa att mappningen gar att mata utan att provet
+        // hamnar under gransen.
+        let middleRow = UnlockGesture(points: (0..<30).map { CGPoint(x: Double($0) / 30.0, y: 0.5) }
+                                      + (15..<30).map { CGPoint(x: 0.95, y: Double($0) / 30.0) })
+        precondition(middleRow?.cells == [3, 4, 5, 8],
+                     "FAIL: mittenraden ska vara 3, 4, 5 och sedan 8, var \(middleRow?.cells.map { String($0) }.joined(separator: ",") ?? "nil")")
+        let diagonal = UnlockGesture(points: (0..<30).map { CGPoint(x: Double($0) / 30.0, y: Double($0) / 30.0) }
+                                     + stride(from: 29, through: 15, by: -1).map { CGPoint(x: Double($0) / 30.0, y: 0.95) })
+        precondition(diagonal?.cells == [0, 4, 8, 7],
+                     "FAIL: diagonalen ska vara 0, 4, 8 och sedan 7, var \(diagonal?.cells.map { String($0) }.joined(separator: ",") ?? "nil")")
 
         // En gest som ritades pa det gamla rutnatet gar inte att rita om pa det nya. Den far INTE lamna
         // appen last, for da finns ett las utan nyckel.
