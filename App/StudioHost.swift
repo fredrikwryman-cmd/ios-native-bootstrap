@@ -29,7 +29,7 @@ final class StudioBridge: ObservableObject {
                     notes[id] = (result.readURL, result.revokeFragment)
                     send(["event": "created", "id": id, "expiresAt": result.expiresAt.timeIntervalSince1970])
                 } catch NotesAPIError.rejected(let status) {
-                    send(["event": "createError", "message": "Servern avvisade anteckningen (HTTP \\(status))."])
+                    send(["event": "createError", "message": "Servern avvisade anteckningen (HTTP \(status))."])
                 } catch {
                     send(["event": "createUncertain", "message": "Skapandet kunde inte bekräftas. Ett nytt försök kan skapa ytterligare en anteckning."])
                 }
@@ -73,7 +73,7 @@ final class StudioBridge: ObservableObject {
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8) else { return }
-        webView?.evaluateJavaScript("window.rabbitNativeEvent(\\(json))", completionHandler: nil)
+        webView?.evaluateJavaScript("window.rabbitNativeEvent(\(json))", completionHandler: nil)
     }
 }
 
