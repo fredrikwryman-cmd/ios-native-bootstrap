@@ -206,6 +206,36 @@ final class StudioBridge: ObservableObject {
         webView?.evaluateJavaScript("window.rabbitNativeChatActive = \(active ? "true" : "false");", completionHandler: nil)
     }
 
+    /// ETAPP 17: motparten ska fa veta att du skriver, utan att varje tangenttryck kostar ett steg i
+    /// ratchetkedjan. En signal i taget inom fonstret nedan, och ingen alls utanfor en chatt.
+    private var lastTypingSignal: Date?
+    static let typingSignalWindow: TimeInterval = 4
+
+    func reportTyping() {
+        guard chatActive else { return }
+        if let last = lastTypingSignal, Date().timeIntervalSince(last) < Self.typingSignalWindow { return }
+        lastTypingSignal = Date()
+        guard let peer = ContactStore.shared.activeContact else { return }
+        let startFingerprint = IdentityManager.shared.ownFingerprint
+        Task {
+            let session = ContactStore.shared.ratchetSession(for: peer.id)
+            guard let outbox = peer.outboxQueueId, session.exists,
+                  IdentityManager.shared.ownFingerprint == startFingerprint else { return }
+            do {
+                let env = try CryptoEnvelopeEngine.sealSystem(.typing, toQueue: outbox,
+                                                              recipientDHPubBase64: peer.dhPubBase64,
+                                                              recipientSigPubBase64: peer.sigPubBase64,
+                                                              ratchet: session)
+                await RelayJitter.wait()
+                guard IdentityManager.shared.ownFingerprint == startFingerprint else { return }
+                try await RelayClient.shared.send(env, toQueue: outbox)
+            } catch {
+                // En skrivsignal som inte gar fram ar ingenting att saga till anvandaren om. Den sager
+                // bara att nagon hall pa att skriva, och det vet de redan.
+            }
+        }
+    }
+
     /// ETAPP 14: a screenshot taken inside a chat. The user is told in their own flow, and the other
     /// side is told over the same ratcheted channel as everything else. Outside a chat there is
     /// nothing of the conversation on screen, so nothing is sent.
@@ -479,10 +509,28 @@ final class StudioBridge: ObservableObject {
         case "openContactCard":
             contactCard = ContactStore.shared.selectedContactID.map(ContactCardRoute.init)
         case "openVoiceStudio": showVoiceStudio = true
+        case "typing": reportTyping()
+        // ETAPP 17: chatten ritas av sidan, men kanslan i handen hor hemma i systemet. Sidan ber om en
+        // puls; vilken motor som kors bestams har, sa att webbvyn aldrig kan hitta pa en egen styrka.
+        case "haptic": Self.pulse(payload["kind"] as? String)
         // The BURN button in the chat header only reports the press. The countdown, the ring and the
         // haptics are the same native ones the four tabs use, so there is one timer and one rule.
         case "burnDown": BurnController.shared.beginHold()
         case "burnUp": BurnController.shared.endHold()
+        default: break
+        }
+    }
+
+    /// Den slutna listan over pulser sidan far be om. En oknd begaran gor ingenting, i stallet for att
+    /// falla tillbaka pa nagot starkare an sidan tankt sig.
+    static func pulse(_ kind: String?) {
+        switch kind {
+        case "soft": UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        case "light": UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case "medium": UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case "select": UISelectionFeedbackGenerator().selectionChanged()
+        case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case "warning": UINotificationFeedbackGenerator().notificationOccurred(.warning)
         default: break
         }
     }

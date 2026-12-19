@@ -92,7 +92,14 @@ struct OnboardingView: View {
             }
             .padding(.top, 18)
 
-            GesturePad(style: .visible) { drawn in record(drawn, duress: duress) }
+            // ETAPP 17: här ÄR omdömet poängen. Den som spelar in ett mönster ska se att det togs
+            // emot, och se att ett för kort mönster inte gjorde det.
+            GesturePad(style: .visible,
+                       judge: { (drawn: UnlockGesture?) -> GesturePad.Verdict? in
+                           drawn == nil ? GesturePad.Verdict.refused : GesturePad.Verdict.accepted
+                       }) { drawn in
+                record(drawn, duress: duress)
+            }
                 .aspectRatio(1, contentMode: .fit)
                 .background(Color.white.opacity(0.03))
                 .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
@@ -216,7 +223,9 @@ struct ProfileEditor: View {
                     .font(.footnote)
             }
 
-            AvatarPickerStrip(profiles: profiles)
+            // ETAPP 17: rutnätet och remsan är ersatta av karusellen. Ett rutnät visar alla på en gång
+            // och pekar inte ut något; karusellen har ett enda mittläge, och det är valet.
+            AvatarCarousel(profiles: profiles, dark: dark)
 
             TextField("", text: $alias, prompt: Text("Visningsnamn (valfritt)"))
                 .textFieldStyle(.roundedBorder)
@@ -257,31 +266,6 @@ struct ProfileEditor: View {
         await MainActor.run {
             problem = profiles.storeStrippedAvatar(stripped) ? nil : "Bilden kunde inte sparas."
             picked = nil
-        }
-    }
-}
-
-/// The shipped set, as a row the user can scroll through.
-struct AvatarPickerStrip: View {
-    @ObservedObject var profiles: ProfileStore
-
-    private var selectedIndex: Int? {
-        if case .builtIn(let index) = profiles.profile.avatar { return index }
-        return nil
-    }
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(0..<BuiltInAvatars.count, id: \.self) { index in
-                    Button { profiles.setAvatar(.builtIn(index)) } label: {
-                        AvatarView(avatar: .builtIn(index), initial: "", side: 44)
-                            .overlay(Circle().stroke(Color.green, lineWidth: selectedIndex == index ? 3 : 0))
-                    }
-                    .accessibilityLabel("Avatar \(index + 1)")
-                }
-            }
-            .padding(.vertical, 4)
         }
     }
 }

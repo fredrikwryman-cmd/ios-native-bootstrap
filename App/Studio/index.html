@@ -90,7 +90,9 @@ body[data-theme="dark"] .phone{background:linear-gradient(140deg,#5B5955 0%,#2E2
 .back-count{background:var(--emerald);color:#fff;font-size:13px;font-weight:600;min-width:22px;height:22px;border-radius:11px;display:grid;place-items:center;padding:0 6px}
 .contact{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0;border-radius:14px;padding:2px 0;transition:transform .25s var(--spring)}
 .contact:active{transform:scale(.97)}
-.avatar{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-weight:650;font-size:17px;color:#fff;background:linear-gradient(160deg,#3A4A44,#1F2A26);position:relative}
+/* ETAPP 17: samma mjuka squircle som appens AvatarView ritar. 30 % av sidan, samma andel som
+   AvatarGeometry.cornerRatio, så chatt-headerns avatar och profilsidans är samma form. */
+.avatar{width:42px;height:42px;border-radius:30%;display:grid;place-items:center;font-weight:650;font-size:17px;color:#fff;background:linear-gradient(160deg,#3A4A44,#1F2A26);position:relative}
 .avatar::after{content:"";position:absolute;right:0;bottom:0;width:12px;height:12px;border-radius:50%;background:var(--emerald-2);border:2px solid var(--bg)}
 .c-name{font-size:12px;font-weight:600;display:flex;align-items:center;gap:2px}
 .c-name svg{width:10px;height:10px;color:var(--mut)}
@@ -125,14 +127,97 @@ body[data-theme="dark"] .phone{background:linear-gradient(140deg,#5B5955 0%,#2E2
 .in.enter{transform-origin:0 100%}
 @keyframes pop{from{opacity:0;transform:translateY(14px) scale(.86)}to{opacity:1;transform:none}}
 
-.typing{background:var(--in);border-radius:19px;border-bottom-left-radius:6px;padding:12px 14px;display:flex;gap:4px}
-.typing i{width:8px;height:8px;border-radius:50%;background:var(--mut);animation:dot 1.2s infinite}
-.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
-@keyframes dot{0%,60%,100%{opacity:.35;transform:none}30%{opacity:1;transform:translateY(-3px)}}
+/* ETAPP 17: skrivbubblan vaxer fram ur nedre vanstra hornet i tre steg, 70 ms isar: en liten
+   cirkel, en storre, och sjalva bubblan. Fjadern ar spring(response .38, damping .6) uttryckt som
+   en cubic-bezier med oversvang, eftersom chatten ritas av sidan och inte av SwiftUI. */
+.tw{position:relative;display:block;width:84px;height:62px}
+.tw b,.tw .tw-bub{position:absolute;display:block;transform-origin:left bottom;
+  transform:scale(0);opacity:0;transition:transform .38s var(--tw-spring),opacity .16s linear}
+.tw-spring,:root{--tw-spring:cubic-bezier(.26,1.52,.52,1)}
+.tw b{border-radius:50%;background:var(--in)}
+.tw .tw-s1{width:6px;height:6px;left:2px;bottom:2px;transition-delay:0s}
+.tw .tw-s2{width:11px;height:11px;left:10px;bottom:9px;transition-delay:.07s}
+.tw .tw-bub{left:22px;bottom:16px;width:62px;height:38px;border-radius:19px;border-bottom-left-radius:8px;
+  background:var(--in);transition-delay:.14s;
+  /* Bubblan vaxer till sin textstorlek nar meddelandet landar: spring(.42,.74). */
+  transition:transform .38s var(--tw-spring),opacity .16s linear,width .42s var(--tw-morph),height .42s var(--tw-morph),border-radius .42s var(--tw-morph)}
+:root{--tw-morph:cubic-bezier(.3,1.18,.52,1)}
+.tw.in b,.tw.in .tw-bub{transform:scale(1);opacity:1}
+.tw-dots{position:absolute;left:0;top:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;gap:7px;
+  transition:transform .3s var(--ease-ios),opacity .22s linear}
+.tw-dots i{width:8px;height:8px;border-radius:50%;background:var(--mut);display:block;
+  animation:tw-wave 1s linear infinite}
+/* Sinusvag: 5 px lyft, 1,0 s period, 0,15 cykel forskjutning per prick, ljusare pa toppen. */
+.tw-dots i:nth-child(2){animation-delay:-.85s}
+.tw-dots i:nth-child(3){animation-delay:-.70s}
+@keyframes tw-wave{
+  0%{transform:translateY(0);opacity:.42}
+  25%{transform:translateY(-5px);opacity:1}
+  50%{transform:translateY(0);opacity:.42}
+  75%{transform:translateY(5px);opacity:.42}
+  100%{transform:translateY(0);opacity:.42}
+}
+/* Nar meddelandet landar: prickarna krymper bort, texten tonar in genom oskarpa, och de tva sma
+   cirklarna dras tillbaka in i hornet. */
+.tw.done .tw-s1,.tw.done .tw-s2{transform:scale(0);opacity:0;transition-delay:.06s,.06s}
+.tw.done .tw-dots{transform:scale(.2);opacity:0}
+.tw-text{position:absolute;left:14px;right:14px;top:50%;transform:translateY(-50%);
+  opacity:0;filter:blur(7px);transition:opacity .26s linear .12s,filter .26s linear .12s;
+  font-size:15px;line-height:1.35;color:var(--fg)}
+.tw.done .tw-text{opacity:1;filter:blur(0)}
+.tw.done .tw-bub{border-bottom-left-radius:6px}
+@media (prefers-reduced-motion: reduce){
+  .tw b,.tw .tw-bub,.tw-dots,.tw-text{transition-duration:.01s!important;transition-delay:0s!important}
+  .tw-dots i{animation:none}
+}
 
 /* One-Time Note Card */
 .note{position:relative;width:262px;border-radius:20px;background:var(--note);color:var(--note-fg);overflow:hidden;box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 8px 24px -12px rgba(0,0,0,.45);border:1px solid rgba(19,185,125,.18)}
 .in .note{border-bottom-left-radius:6px}.out .note{border-bottom-right-radius:6px}
+/* ETAPP 17: tvasidig vikbar biljett. Kortet har en framsida (forseglad) och en baksida (oppnat
+   innehall) som ligger pa samma plats, vanda fran varandra. Vid tryck viks ovre halvan framat langs
+   mittvecket och kortet vander ut och in. RabbitNotes egna farger genom --note, sa biljetten foljer
+   ljust och morkt tema utan egna varden. */
+.tk{position:relative;width:262px;perspective:900px;-webkit-perspective:900px}
+.tk-stack{position:relative;transform-style:preserve-3d;-webkit-transform-style:preserve-3d;
+  transition:transform .5s var(--tk-fold)}
+:root{--tk-fold:cubic-bezier(.32,1.18,.5,1)}
+.tk.open .tk-stack{transform:rotateX(-180deg)}
+.tk-face{border-radius:20px;background:var(--note);color:var(--note-fg);overflow:hidden;
+  border:1px solid rgba(19,185,125,.18);
+  box-shadow:0 1px 0 rgba(255,255,255,.06) inset,0 8px 24px -12px rgba(0,0,0,.45);
+  backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.tk-back{position:absolute;inset:0;transform:rotateX(180deg)}
+/* Vecket. En tunn linje med en perforering som visar var kortet viks. */
+.tk-crease{position:absolute;left:0;right:0;top:50%;height:1px;background:rgba(19,185,125,.3);
+  pointer-events:none}
+.tk-crease::before,.tk-crease::after{content:"";position:absolute;top:-7px;width:14px;height:14px;
+  border-radius:50%;background:var(--chat)}
+.tk-crease::before{left:-7px}.tk-crease::after{right:-7px}
+/* Skuggan under den halva som viks. Djupnar medan kortet star pa kant och lattar nar det ligger. */
+.tk-shadow{position:absolute;left:14px;right:14px;top:50%;height:26px;border-radius:50%;
+  background:rgba(0,0,0,.42);filter:blur(9px);opacity:0;transition:opacity .5s var(--tk-fold)}
+.tk.folding .tk-shadow{opacity:.75}
+.tk-front-body{padding:16px 16px 14px}
+.tk-row{display:flex;align-items:center;gap:10px}
+.tk-seal{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;flex:none;
+  background:rgba(19,185,125,.16);color:var(--emerald-2)}
+.tk-title{font-weight:640;font-size:15px}
+.tk-sub{font-size:12.5px;opacity:.72;margin-top:2px}
+.tk-meta{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.tk-cta{margin-top:14px;text-align:center;font-size:13px;font-weight:600;opacity:.8;
+  padding:9px 12px;border-radius:12px;background:rgba(19,185,125,.1)}
+/* Baksidan luftigt: texten far sta for sig sjalv, utan att tryckas ihop av ramar och knappar. */
+.tk-back-body{padding:20px 18px 16px;display:flex;flex-direction:column;gap:16px}
+.tk-plain{font-size:15.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.tk-countdown{display:flex;align-items:center;gap:9px;font-size:12.5px;opacity:.8}
+.tk-bar{flex:1;height:4px;border-radius:2px;background:rgba(127,127,127,.22);overflow:hidden}
+.tk-bar i{display:block;height:100%;width:100%;background:var(--emerald-2);transform-origin:left center}
+.tk-wipe{align-self:stretch;padding:10px 12px;border-radius:12px;font-size:13px;font-weight:600;
+  color:#fff;background:#C8362F;border:0;min-height:44px}
+@media (prefers-reduced-motion: reduce){
+  .tk-stack,.tk-shadow{transition-duration:.01s!important}
+}
 .note::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(135deg,var(--hatch) 0 1px,transparent 1px 7px);pointer-events:none}
 .note-top{position:relative;padding:13px 14px 12px}
 .note-head{display:flex;gap:10px;align-items:center}
@@ -620,15 +705,109 @@ function noteHTML(n) {
   const act = n.from === 'in'
     ? `<button class="btn-open" data-open="${n.id}">${I.unlock}Öppna en gång</button>`
     : `<span class="pending"><span class="pulse-dot"></span>Skapad lokalt</span><button class="btn-revoke" data-revoke="${n.id}">Återkalla</button>`;
-  return `<div class="note${n.fresh ? ' fade-in' : ''}" ${n.native ? `data-native-note="${n.id}"` : ''}>
-    <div class="note-top">
-      <div class="note-head"><span class="seal">${I.lock}</span><div><div class="note-title">Engångsanteckning</div><div class="note-sub">Förseglad<span class="dot"></span>${n.native ? 'lokalt kort' : (n.from === 'in' ? 'från Alex (demo)' : 'till Alex (demo)')}<span class="dot"></span>${n.sentAt}</div></div></div>
-      <div class="redact" aria-hidden="true">${widths.map(w => `<i style="width:${w}%"></i>`).join('')}</div>
-      <div class="badges"><span class="badge">${I.timer}${n.ttl}</span>${n.password ? `<span class="badge pw">${I.key}Lösenord</span>` : ''}<span class="badge">${I.shield}${n.native ? 'Krypterad' : 'Demo'}</span></div>
+  /* ETAPP 17: tvasidig vikbar biljett i stallet for det gamla kortet. Framsidan sager vad det ar och
+     vad som hander om man trycker; baksidan ar innehallet. Bada finns i DOM:en hela tiden, vanda fran
+     varandra, sa att vikningen ar en vridning av ett kort och inte ett byte av tva. */
+  return `<div class="note tk${n.fresh ? ' fade-in' : ''}" data-ticket="${n.id}" ${n.native ? `data-native-note="${n.id}"` : ''}>
+    <div class="tk-stack">
+      <div class="tk-face tk-front">
+        <div class="tk-front-body">
+          <div class="tk-row">
+            <span class="tk-seal">${I.lock}</span>
+            <div>
+              <div class="tk-title">Förseglad engångsanteckning</div>
+              <div class="tk-sub">1 öppning<span class="dot"></span>${n.native ? 'lokalt kort' : (n.from === 'in' ? 'från Alex (demo)' : 'till Alex (demo)')}<span class="dot"></span>${n.sentAt}</div>
+            </div>
+          </div>
+          <div class="redact" aria-hidden="true">${widths.map(w => `<i style="width:${w}%"></i>`).join('')}</div>
+          <div class="tk-meta"><span class="badge">${I.timer}Giltig ${n.ttl}</span>${n.password ? `<span class="badge pw">${I.key}Lösenord</span>` : ''}<span class="badge">${I.shield}${n.native ? 'Krypterad' : 'Demo'}</span></div>
+          <div class="tk-act">${act}</div>
+          ${n.from === 'in' ? '<div class="tk-cta">Tryck för att öppna</div>' : ''}
+        </div>
+        <div class="tk-crease" aria-hidden="true"></div>
+      </div>
+      <div class="tk-face tk-back" aria-hidden="true">
+        <div class="tk-back-body">
+          <div class="tk-plain" data-ticket-text></div>
+          <div class="tk-countdown">${I.timer}<span data-ticket-clock>—</span><span class="tk-bar"><i data-ticket-bar></i></span></div>
+          <button class="tk-wipe" data-ticket-wipe="${n.id}">Radera nu</button>
+        </div>
+        <div class="tk-crease" aria-hidden="true"></div>
+      </div>
     </div>
-    <div class="perf"></div>
-    <div class="note-act">${act}</div>
+    <div class="tk-shadow" aria-hidden="true"></div>
   </div>`;
+}
+
+/* ETAPP 17: vik upp biljetten. Kortet star pa kant halva vagen - det ar da skuggan ar som djupast -
+   och ligger platt med baksidan upp nar vridningen ar klar. */
+const ticketTimers = {};
+function foldOpenTicket(id, plaintext, seconds) {
+  const card = chat.querySelector(`[data-ticket="${id}"]`);
+  if (!card || card.classList.contains('open')) return null;
+  const body = card.querySelector('[data-ticket-text]');
+  if (body) body.textContent = plaintext;
+  card.classList.add('folding');
+  nativeHaptic('medium');
+  requestAnimationFrame(() => card.classList.add('open'));
+  setTimeout(() => card.classList.remove('folding'), 520);
+  card.querySelector('.tk-front')?.setAttribute('aria-hidden', 'true');
+  card.querySelector('.tk-back')?.removeAttribute('aria-hidden');
+  if (Number.isFinite(seconds) && seconds > 0) startTicketCountdown(id, seconds);
+  return card;
+}
+
+/* Nedrakningen till sjalvforstorelse. Samma klocka som burn-after-reading anvander, sa att biljetten
+   och bubblorna aldrig visar olika tid for samma anteckning. */
+function startTicketCountdown(id, seconds) {
+  const card = chat.querySelector(`[data-ticket="${id}"]`);
+  if (!card) return;
+  const clock = card.querySelector('[data-ticket-clock]');
+  const bar = card.querySelector('[data-ticket-bar]');
+  const total = seconds;
+  let left = seconds;
+  clearInterval(ticketTimers[id]);
+  const paint = () => {
+    if (clock) clock.textContent = 'Raderas om ' + burnClock(left);
+    if (bar) bar.style.transform = 'scaleX(' + Math.max(0, left / total) + ')';
+  };
+  paint();
+  ticketTimers[id] = setInterval(() => {
+    left -= 1;
+    if (left <= 0) { paint(); wipeTicket(id); return; }
+    paint();
+  }, 1000);
+}
+
+/* Omedelbar radering. Samma vag som nedrakningen tar nar den nar noll, sa att knappen och klockan
+   inte kan lamna olika spar efter sig. */
+function wipeTicket(id) {
+  clearInterval(ticketTimers[id]);
+  delete ticketTimers[id];
+  const card = chat.querySelector(`[data-ticket="${id}"]`);
+  if (!card) return;
+  const body = card.querySelector('[data-ticket-text]');
+  if (body) body.textContent = '';
+  const row_ = card.closest('.row') || card;
+  row_.classList.add('burning');
+  setTimeout(() => { row_.remove(); scrollDown(false); }, 420);
+  if (notes[id]) { notes[id].plaintext = null; notes[id].state = 'opened'; }
+  nativeHaptic('warning');
+}
+
+chat.addEventListener('click', e => {
+  const wipe = e.target.closest('[data-ticket-wipe]');
+  if (wipe) { e.preventDefault(); e.stopPropagation(); wipeTicket(wipe.getAttribute('data-ticket-wipe')); }
+});
+
+/* ETAPP 17: ett riktigt krypterat kort viks ocksa upp, men baksidan visar INTE klartexten. Den
+   avkrypterade anteckningen lases av native i en egen lasare och nar aldrig DOM:en - det ar ett
+   medvetet val fran tidigare etapper och far inte rivas upp av en animation. Baksidan sager var
+   innehallet finns, och barbar samma nedrakning och samma raderingsknapp som ett demokort. */
+function foldOpenNative(n) {
+  if (!n) return;
+  const seconds = Number.isFinite(window.rabbitBurnSeconds) ? window.rabbitBurnSeconds : 0;
+  foldOpenTicket(n.id, 'Innehållet visas i den skyddade läsaren. Det lämnar aldrig appens eget minne.', seconds);
 }
 
 function addNote(opts, animate = true) {
@@ -668,14 +847,25 @@ function setNoteState(id, state, generation) {
 chat.addEventListener('click', e => {
   const o = e.target.closest('[data-open]'); if (o) {
     const n = notes[o.dataset.open];
-    if (n?.native) return nativeSend({ action: 'open', id: n.id });
+    if (n?.native) { foldOpenNative(n); return nativeSend({ action: 'open', id: n.id }); }
+    /* ETAPP 17: ett demokort utan losenord viks upp pa plats. Ett losenordsskyddat kort behaller
+       bladet: att be om ett losenord inuti ett vikt kort ar ingen forbattring. */
+    if (n && !n.password) return foldOpenTicket(n.id, n.secret, 60) || openSheet(o.dataset.open);
     return openSheet(o.dataset.open);
   }
   const nativeCard = e.target.closest('[data-native-note]');
-  if (nativeCard && !e.target.closest('[data-revoke]')) {
+  if (nativeCard && !e.target.closest('[data-revoke]') && !e.target.closest('[data-ticket-wipe]')) {
     const n = notes[nativeCard.dataset.nativeNote];
-    if (n && (n.state === 'sealed' || n.state === 'uncertain')) nativeSend({ action: 'open', id: n.id });
+    if (n && (n.state === 'sealed' || n.state === 'uncertain')) { foldOpenNative(n); nativeSend({ action: 'open', id: n.id }); }
     return;
+  }
+  const ticket = e.target.closest('[data-ticket]');
+  if (ticket && !e.target.closest('[data-revoke]') && !e.target.closest('[data-ticket-wipe]')) {
+    const n = notes[ticket.getAttribute('data-ticket')];
+    if (n && n.state === 'sealed' && n.from === 'in' && !n.native && !n.password) {
+      foldOpenTicket(n.id, n.secret, 60);
+      return;
+    }
   }
   const r = e.target.closest('[data-revoke]'); if (!r) return;
   if (!r.classList.contains('confirm')) {
@@ -691,12 +881,64 @@ chat.addEventListener('click', e => {
 /* ---------- Alex simulation ---------- */
 const replies = ['Toppen, då kör vi så.', 'Fattar. Ses vid studion vid tre?', 'Haha, Röstskyddet gör dig helt oigenkännlig.', 'Okej! Jag raderar allt efteråt.', 'Bra, inget i molnet alltså.', 'Kanon, tack!'];
 let replyIdx = 0;
+/* ETAPP 17: ber native om en puls i handen. Utanfor appen finns ingen motor och inget hander, vilket
+   ar precis vad demon i en vanlig flik ska gora. */
+function nativeHaptic(kind) {
+  window.webkit?.messageHandlers?.rabbitIdentity?.postMessage({ action: 'haptic', kind });
+}
+
+/* ETAPP 17: skrivbubblan. Tre steg fram, prickar pa en sinusvag, och sedan en morfning till den
+   fardiga textbubblans storlek i stallet for att bytas ut mot en annan nod. Att det ar SAMMA nod
+   hela vagen ar hela poangen: en bubbla som byts ut hoppar, en som morfar vaxer. */
+function showTyping(from = 'in') {
+  const r = row(from, '<span class="tw" role="status" aria-label="Skriver"><b class="tw-s1"></b><b class="tw-s2"></b>'
+    + '<span class="tw-bub"><span class="tw-dots" aria-hidden="true"><i></i><i></i><i></i></span>'
+    + '<span class="tw-text"></span></span></span>');
+  const w = r.querySelector('.tw');
+  requestAnimationFrame(() => w.classList.add('in'));
+  return w;
+}
+
+/* Hur stor den fardiga bubblan blir. Matt pa en osynlig kopia, sa att morfningen gar mot en verklig
+   storlek och inte mot en gissning. */
+function measureBubble(text) {
+  const probe = document.createElement('div');
+  probe.className = 'bubble';
+  probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;left:-9999px';
+  probe.textContent = text;
+  chat.appendChild(probe);
+  const box = { w: Math.ceil(probe.offsetWidth), h: Math.ceil(probe.offsetHeight) };
+  probe.remove();
+  return box;
+}
+
+/* Morfar skrivbubblan till det fardiga meddelandet och lamnar kvar en vanlig bubbla efterat, sa att
+   raden ser ut precis som varje annan rad i flodet nar animationen ar over. */
+function resolveTyping(w, text) {
+  if (!w) return bubble('in', text);
+  const row_ = w.parentElement;
+  const bub = w.querySelector('.tw-bub');
+  const out = w.querySelector('.tw-text');
+  const box = measureBubble(text);
+  out.textContent = text;
+  bub.style.width = box.w + 'px';
+  bub.style.height = box.h + 'px';
+  w.classList.add('done');
+  nativeHaptic('soft');
+  setTimeout(() => {
+    if (!row_ || !row_.isConnected) return;
+    row_.innerHTML = '<div class="bubble">' + esc(text) + '</div>';
+    scrollDown();
+  }, 520);
+  lastFrom = 'in';
+  return row_;
+}
+
 async function alexReply(text) {
   await sleep(700);
-  const t = row('in', '<div class="typing" aria-label="Alex skriver"><i></i><i></i><i></i></div>');
+  const w = showTyping('in');
   await sleep(1300 + Math.random() * 600);
-  t.remove(); lastFrom = 'out';
-  bubble('in', text ?? replies[replyIdx++ % replies.length]);
+  resolveTyping(w, text ?? replies[replyIdx++ % replies.length]);
 }
 
 /* ---------- Composer ---------- */
@@ -732,7 +974,14 @@ function autosize() {
   const has = msg.value.trim().length > 0;
   sendBtn.classList.toggle('show', has); sendBtn.tabIndex = has ? 0 : -1;
 }
-msg.addEventListener('input', autosize);
+msg.addEventListener('input', () => {
+  autosize();
+  /* ETAPP 17: signalen gar till native, som bestammer om den ska skickas alls. Strypningen ligger dar
+     och inte har, sa att sidan inte kan branna ratchetsteg genom att skriva fort. */
+  if (msg.value.trim()) {
+    window.webkit?.messageHandlers?.rabbitIdentity?.postMessage({ action: 'typing' });
+  }
+});
 msg.addEventListener('keydown', e => {
   if (e.key !== 'Enter' || e.shiftKey) return;
   if (e.isComposing || e.keyCode === 229) return;
@@ -1116,10 +1365,22 @@ window.rabbitNativeRelayEvent = ev => {
     if (seenEnvelopes.has(ev.envelopeID)) return;
     seenEnvelopes.add(ev.envelopeID);
     if (ev.kind === 'text') {
-      const r = bubble('in', ev.text);
+      /* ETAPP 17: stod bubblan redan och skrev, ar det DEN som blir meddelandet. Att lagga en ny rad
+         under en skrivbubbla och ta bort skrivbubblan efterat ger ett hopp; att morfa den ger ett
+         meddelande som vaxer fram ur det som redan fanns. */
+      let r;
+      if (peerTyping && peerTyping.isConnected) {
+        r = resolveTyping(peerTyping, ev.text);
+        peerTyping = null;
+        clearTimeout(peerTypingTimer);
+        peerTypingTimer = null;
+      } else {
+        r = bubble('in', ev.text);
+      }
       r.appendChild(metaLine((ev.senderName || 'Kontakt') + ' · E2EE', I.shield));
       armBurn(r);
     } else if (ev.kind === 'voice') {
+      clearPeerTyping();
       const r = addVoice(ev.duration || 1, ev.clipId, ev.profile || 'dimma', 'in');
       r.appendChild(metaLine((ev.senderName || 'Kontakt') + ' · E2EE Röstskydd', I.shield));
       armBurn(r);
@@ -1247,7 +1508,24 @@ function armBurn(r) {
 const SYSTEM_NOTICES = {
   screenshot: { own: 'Du tog en skärmdump', peer: 'Motparten tog en skärmdump' }
 };
+/* ETAPP 17: skrivsignalen kommer samma vag som ovriga systemnotiser men ritas inte som en rad. Den
+   visar bubblan och later den ga ut av sig sjalv om inget meddelande foljer. */
+let peerTyping = null, peerTypingTimer = null;
+window.rabbitNativePeerTyping = () => {
+  if (window.rabbitNativeChatActive === false) return;
+  if (!peerTyping || !peerTyping.isConnected) peerTyping = showTyping('in');
+  clearTimeout(peerTypingTimer);
+  peerTypingTimer = setTimeout(clearPeerTyping, 7000);
+};
+function clearPeerTyping() {
+  clearTimeout(peerTypingTimer);
+  peerTypingTimer = null;
+  if (peerTyping && peerTyping.parentElement) peerTyping.parentElement.remove();
+  peerTyping = null;
+}
+
 window.rabbitNativeSystemNotice = (notice, own, undelivered) => {
+  if (notice === 'typing') { if (!own) window.rabbitNativePeerTyping(); return; }
   const copy = SYSTEM_NOTICES[notice];
   if (!copy) return;
   let text = own ? copy.own : copy.peer;

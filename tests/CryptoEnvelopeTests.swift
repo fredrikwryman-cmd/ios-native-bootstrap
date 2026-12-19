@@ -200,7 +200,17 @@ struct CryptoEnvelopeTests {
         // En notis med en token som inte finns i listan ska avvisas, inte visas som okand. Det ar det
         // som hindrar motparten fran att satta egna ord i anvandarens chattflode.
         precondition(SystemNotice(rawValue: "hacked") == nil, "bara kanda tokens far finnas")
-        precondition(SystemNotice.allCases.count == 1, "listan ar stangd och innehaller bara skarmdumpen")
+        // ETAPP 17: listan ar fortfarande sluten, men skrivsignalen hor nu till den. Tva tokens, inga
+        // fler, och fortfarande inget som gar att hitta pa utifran.
+        precondition(SystemNotice.allCases.count == 2, "listan ar stangd: skarmdump och skriver")
+        precondition(Set(SystemNotice.allCases.map(\.rawValue)) == ["screenshot", "typing"],
+                     "listan ska innehalla exakt de tva kanda tokens")
+        // Skrivsignalen gar samma ratchetade vag som skarmdumpsvarningen: samma sealSystem, samma
+        // yttre kind, samma vadderade hink. Den forseglas inte har, eftersom ett kuvert till pa samma
+        // ratchet skulle flytta kedjan och de senare proven i filen matter just var kedjan star.
+        // Att vagen ar densamma kontrolleras i stallet statiskt i tests/studio-bridge.test.mjs.
+        let typingNotice = SystemNotice.typing
+        precondition(typingNotice.rawValue == "typing", "skrivsignalens token ska heta typing")
 
         // =============== ETAPP 11: forward secrecy och nyckelrotation ===============
         // Egen parning med rena raknare, sa att sekvensen nedan gar att folja exakt.

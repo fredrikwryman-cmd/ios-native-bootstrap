@@ -552,6 +552,12 @@ enum DoubleRatchet {
 /// side's chat flow. The wording the user reads is chosen locally from the token.
 enum SystemNotice: String, CaseIterable, Equatable {
     case screenshot
+    /// ETAPP 17: motparten skriver. Går samma ratchetade väg som allt annat, så att den som lyssnar på
+    /// ledningen inte kan skilja "skriver" från ett meddelande annat än på storleken — och storleken är
+    /// redan utjämnad av de vadderade ramarna sedan Etapp 09.
+    /// Notisen ritas inte som en rad i flödet: den är ett tillstånd som ska synas och sedan vara
+    /// borta, inte en händelse att läsa. Sidan avgör det, eftersom det är sidan som ritar chatten.
+    case typing
 }
 
 final class CryptoEnvelopeEngine {

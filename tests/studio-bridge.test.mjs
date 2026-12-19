@@ -4,6 +4,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 const swift = readFileSync('App/StudioHost.swift', 'utf8').replace(/\r\n/g, '\n');
+// ETAPP 17: filerna de nya kontrollerna läser. Samma normalisering: utcheckningens radslut ska
+// aldrig kunna avgöra om ett test går igenom.
+const read = f => readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
+const lockSwift = read('App/StealthLock.swift');
+const physicsSwift = read('App/GesturePadPhysics.swift');
+const lensSwift = read('App/AvatarLens.swift');
+const avatarSwift = read('App/AvatarView.swift');
 // Normaliserade radslut: filen checkas ut med CRLF pa Windows, och blocken nedan klipps ut pa
 // radslut. Pa runnern ar den LF. Testet ska mata koden, inte utcheckningens radslut.
 const html = readFileSync('App/Studio/index.html', 'utf8').replace(/\r\n/g, '\n');
@@ -170,6 +177,9 @@ assert.equal(timed.removed, true, 'noden försvinner ur DOM:en');
 
 // Systemnotisen hämtar sin text ur den stängda listan, aldrig från motparten.
 assert.deepEqual(Object.keys(T.SYSTEM_NOTICES), ['screenshot'], 'listan är stängd');
+// ETAPP 17: skrivsignalen är en notis i kryptolagret men ritas aldrig som en rad i flödet, så den
+// hör inte hemma i textlistan. Den plockas av före uppslaget.
+assert.ok(!('typing' in T.SYSTEM_NOTICES), 'skrivsignalen ska inte ha någon flödestext');
 chatStub.innerHTML = '';
 burnCtx.window.rabbitNativeSystemNotice('screenshot', true, false);
 assert.match(chatStub.innerHTML, /Du tog en skärmdump/, 'egen skärmdump syns i flödet');
@@ -244,6 +254,105 @@ assert.ok(swift.includes('.ignoresSafeArea(.container, edges: .bottom)'),
 assert.ok(swift.includes('StudioChatScreen.surface(dark: scheme == .dark)'),
   'bakgrunden bakom webbvyn maste vara sidans chattyta, inte systemets');
 
+
+// ---------- ETAPP 17: skrivbubblan, biljetten och mönsterlåset ----------
+
+// Bubblan växer fram i tre steg, 70 ms isär, i de storlekar formgivningen anger.
+assert.ok(/\.tw \.tw-s1\{width:6px;height:6px/.test(html), 'första cirkeln ska vara 6 pt');
+assert.ok(/\.tw \.tw-s2\{width:11px;height:11px/.test(html), 'andra cirkeln ska vara 11 pt');
+assert.ok(/\.tw \.tw-bub\{[^}]*width:62px;height:38px/.test(html), 'bubblan ska vara 62 x 38 pt');
+assert.ok(/\.tw \.tw-s2\{[^}]*transition-delay:\.07s/.test(html), '70 ms till andra steget');
+assert.ok(/\.tw \.tw-bub\{[^}]*transition-delay:\.14s/.test(html), '140 ms till tredje steget');
+
+// Prickarna: 8 pt, en sekunds period, 5 pt lyft, 0,15 cykel förskjutning per prick.
+assert.ok(/\.tw-dots i\{width:8px;height:8px/.test(html), 'prickarna ska vara 8 pt');
+assert.ok(/animation:tw-wave 1s linear infinite/.test(html), 'perioden ska vara 1,0 s');
+assert.ok(/translateY\(-5px\)/.test(html), 'lyftet ska vara 5 pt');
+assert.ok(/\.tw-dots i:nth-child\(2\)\{animation-delay:-\.85s\}/.test(html),
+  'andra pricken ska ligga 0,15 cykel efter');
+assert.ok(/\.tw-dots i:nth-child\(3\)\{animation-delay:-\.70s\}/.test(html),
+  'tredje pricken ska ligga 0,30 cykel efter');
+
+// Texten tonar in genom oskärpa, prickarna krymper bort och satelliterna dras tillbaka.
+assert.ok(/\.tw-text\{[^}]*filter:blur\(7px\)/.test(html), 'texten ska börja oskarp');
+assert.ok(/\.tw\.done \.tw-text\{opacity:1;filter:blur\(0\)\}/.test(html), 'texten ska tona in skarp');
+assert.ok(/\.tw\.done \.tw-dots\{transform:scale\(\.2\);opacity:0\}/.test(html), 'prickarna ska krympa bort');
+assert.ok(/\.tw\.done \.tw-s1,\.tw\.done \.tw-s2\{transform:scale\(0\)/.test(html),
+  'de två små cirklarna ska dras tillbaka in i hörnet');
+
+// Det är SAMMA nod som morfar. Byttes bubblan ut mot en ny rad skulle meddelandet hoppa.
+const typingSource = html.slice(html.indexOf('function showTyping'), html.indexOf('async function alexReply'));
+assert.ok(/function resolveTyping\(w, text\)/.test(typingSource), 'bubblan ska lösas upp, inte bytas ut');
+assert.ok(/w\.classList\.add\('done'\)/.test(typingSource), 'morfningen ska köras på samma nod');
+assert.ok(/measureBubble\(text\)/.test(typingSource),
+  'bubblan ska morfa mot en uppmätt storlek och inte mot en gissning');
+assert.ok(/nativeHaptic\('soft'\)/.test(typingSource), 'en mjuk puls när meddelandet landar');
+
+// En inkommande text morfar den bubbla som redan stod och skrev.
+assert.ok(/if \(peerTyping && peerTyping\.isConnected\) \{\s*r = resolveTyping\(peerTyping, ev\.text\);/.test(html),
+  'ett inkommande meddelande ska morfa den pågående skrivbubblan');
+
+// Skrivsignalen går den krypterade vägen, och strypningen ligger i native.
+assert.ok(swift.includes('CryptoEnvelopeEngine.sealSystem(.typing'),
+  'skrivsignalen ska förseglas som varje annan systemnotis');
+assert.ok(swift.includes('RelayJitter.wait()') && /func reportTyping\(\)/.test(swift),
+  'skrivsignalen ska gå över reläet med samma jitter som allt annat');
+assert.ok(/typingSignalWindow/.test(swift),
+  'det måste finnas en strypning, annars bränner ett snabbt finger ratchetsteg');
+assert.ok(/action: 'typing'/.test(html), 'sidan ska be native om en skrivsignal');
+assert.ok(/notice === 'typing'/.test(html), 'sidan ska plocka av skrivsignalen före flödestexten');
+
+// Biljetten: två sidor, vända från varandra, som viks längs mittvecket.
+assert.ok(/\.tk-stack\{[^}]*transform-style:preserve-3d/.test(html), 'kortet ska vara en 3D-stapel');
+assert.ok(/\.tk\.open \.tk-stack\{transform:rotateX\(-180deg\)\}/.test(html), 'kortet ska vändas ut och in');
+assert.ok(/\.tk-back\{position:absolute;inset:0;transform:rotateX\(180deg\)\}/.test(html),
+  'baksidan ska ligga på samma plats, vänd bort');
+assert.ok(/backface-visibility:hidden/.test(html), 'baksidan får inte lysa igenom framsidan');
+assert.ok(/\.tk-crease\{/.test(html), 'vecket ska synas');
+assert.ok(/\.tk\.folding \.tk-shadow\{opacity:\.75\}/.test(html), 'skuggan ska djupna medan kortet står på kant');
+assert.ok(/Förseglad engångsanteckning/.test(html), 'framsidan ska säga vad biljetten är');
+assert.ok(/1 öppning/.test(html), 'framsidan ska säga att den öppnas en gång');
+assert.ok(/Tryck för att öppna/.test(html), 'framsidan ska säga vad ett tryck gör');
+assert.ok(/background:var\(--note\)/.test(html), 'biljetten ska ta sina färger ur temat, inte ur egna värden');
+
+// Vikningen, nedräkningen och raderingen.
+const ticketSource = html.slice(html.indexOf('function foldOpenTicket'), html.indexOf('chat.addEventListener'));
+assert.ok(/nativeHaptic\('medium'\)/.test(ticketSource), 'en medelstark puls när kortet viks');
+assert.ok(/startTicketCountdown/.test(ticketSource), 'baksidan ska räkna ned till självförstörelse');
+assert.ok(/burnClock\(left\)/.test(html), 'nedräkningen ska använda samma klocka som burn-after-reading');
+const ticketWipeSource = html.slice(html.indexOf('function wipeTicket'));
+assert.ok(/body\.textContent = ''/.test(ticketWipeSource), 'raderingen ska tömma texten ur DOM:en');
+assert.ok(/clearInterval\(ticketTimers\[id\]\)/.test(ticketWipeSource), 'raderingen ska stoppa klockan');
+assert.ok(/data-ticket-wipe/.test(html), 'det ska finnas en knapp för omedelbar radering');
+
+// Klartexten i ett RIKTIGT krypterat kort får aldrig hamna i DOM:en. Vikningen får inte riva upp det.
+assert.ok(/function foldOpenNative/.test(html), 'ett krypterat kort ska vikas utan att klartexten skrivs ut');
+assert.ok(/Innehållet visas i den skyddade läsaren/.test(html),
+  'baksidan på ett krypterat kort ska peka på läsaren, inte bära innehållet');
+assert.ok(!/data-ticket-text\][^;]*=\s*ev\.(plain|text|secret)/.test(html),
+  'inget reläsvar får skrivas rakt in i biljettens textfält');
+
+// Mönsterlåset: 3x3 i koden, och ritytans fysik bor i en egen fil som går att mäta.
+assert.ok(/static let grid = 3/.test(lockSwift), 'rutnätet ska vara 3 x 3');
+assert.ok(/static let snapRadius: CGFloat = 26/.test(physicsSwift), 'snappradien ska vara 26 pt');
+assert.ok(/static let twangAmplitude: CGFloat = 7/.test(physicsSwift), 'utslaget ska vara 7 pt');
+assert.ok(/static let shakeDistance: CGFloat = 10/.test(physicsSwift), 'skakningen ska vara 10 pt');
+assert.ok(/static let rollbackStagger: TimeInterval = 0\.05/.test(physicsSwift), '50 ms mellan segmenten');
+assert.ok(/static let popStagger: TimeInterval = 0\.06/.test(physicsSwift), '60 ms mellan punkterna');
+assert.ok(/static let lightWaveDuration: TimeInterval = 0\.70/.test(physicsSwift), 'ljusvågen ska ta 0,7 s');
+assert.ok(/needsGestureReenrollment/.test(lockSwift),
+  'en gest från det gamla rutnätet måste gå att upptäcka, annars står appen låst utan nyckel');
+
+// Avatarformen: samma andel i appen och på sidan.
+assert.ok(/static let cornerRatio: CGFloat = 0\.30/.test(lensSwift), 'radien ska vara 30 % av sidan');
+assert.ok(/border-radius:30%/.test(html), 'chattens avatar ska ha samma andel som appens');
+assert.ok(/\.clipShape\(AvatarView\.shape\(side: side\)\)/.test(avatarSwift),
+  'appens avatar ska klippas med den gemensamma formen');
+assert.ok(!/\.clipShape\(Circle\(\)\)/.test(avatarSwift), 'ingen avatar får vara en cirkel längre');
+
 console.log('PASS: open/revoke guard model, stale generations and JS timer cancellation, '
   + 'burn-after-reading countdown and deletion, DOM wipe on Stealth Lock, closed system notices, '
-  + 'light theme pushed from native and a chat that reaches the bottom edge');
+  + 'light theme pushed from native and a chat that reaches the bottom edge, '
+  + 'three-stage typing bubble that morphs into the message, an encrypted typing signal, '
+  + 'a two-sided folding ticket that keeps real plaintext out of the DOM, '
+  + 'a 3x3 pattern pad with measurable physics and one avatar shape everywhere');

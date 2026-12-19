@@ -135,12 +135,16 @@ enum BurnCountdown {
 
 // MARK: - The gesture itself
 
-/// A drawn unlock gesture, reduced to the cells it crosses on a 4 x 4 grid. The raw coordinates are
+/// A drawn unlock gesture, reduced to the cells it crosses on a 3 x 3 grid. The raw coordinates are
 /// never kept and never compared: two drawings of the same shape give the same cell path, while the
 /// path is what carries the secret. Repeats of the cell you are already in are collapsed, so how fast
 /// or how slowly the shape is drawn changes nothing.
 struct UnlockGesture: Equatable {
-    static let grid = 4
+    /// ETAPP 17: 3 x 3. Nine points is the most a thumb reaches without shifting grip, and a pattern
+    /// drawn in one hand is a pattern that gets drawn at all. The stretched hashing below is unchanged,
+    /// which matters more here than before: nine points and a short path is a smaller space than sixteen
+    /// were, so the 60 000 rounds are doing more of the work.
+    static let grid = 3
     static let cellCount = grid * grid
     static let minimumCells = 4
 
@@ -168,7 +172,7 @@ struct UnlockGesture: Equatable {
     }
 }
 
-/// Turns a gesture into something that can be stored without storing the gesture. A 4 x 4 grid and a
+/// Turns a gesture into something that can be stored without storing the gesture. A 3 x 3 grid and a
 /// short path is a small search space, so the digest is stretched: 60 000 rounds of SHA-256 over a
 /// random 32-byte salt costs a fraction of a second on the device and makes a brute force over the
 /// stored value expensive. Comparison is constant-time.
@@ -211,7 +215,13 @@ struct GestureEnrollment: Codable, Equatable {
     var unlockDigest: Data
     var duressSalt: Data?
     var duressDigest: Data?
+    /// ETAPP 17: which grid the gesture was drawn on. Optional, because an enrolment stored before
+    /// Etapp 17 has no such field; a missing value means the old 4 x 4 pad.
+    var gridSize: Int?
     var hasDuress: Bool { duressSalt != nil && duressDigest != nil }
+    /// A gesture drawn on a different grid can never be redrawn on this one: the digest was taken over
+    /// cell numbers that no longer mean the same squares. Such an enrolment is stale, not wrong.
+    var matchesCurrentGrid: Bool { (gridSize ?? 4) == UnlockGesture.grid }
 }
 
 // MARK: - The lock
@@ -249,13 +259,27 @@ final class StealthLock: ObservableObject {
     @Published private(set) var isEnrolled: Bool
     /// Counts rejected attempts in this run only. Never persisted: a count on disk is itself a signal.
     @Published private(set) var failedAttempts = 0
+    /// ETAPP 17: set when a gesture is on file that was drawn on the old 4 x 4 pad. It cannot be redrawn
+    /// on a 3 x 3 pad, so leaving the app sealed behind it would be a lock with no key. The app opens and
+    /// asks for a new gesture instead, and says so rather than quietly dropping the old one.
+    @Published private(set) var needsGestureReenrollment = false
 
     init(store: SecureKeyValueStore) {
         self.store = store
-        self.isLocked = store.read(Account.locked) == Data([1])
         self.onboardingCompleted = store.read(Account.onboarded) == Data([1])
-        self.isEnrolled = store.read(Account.enrollment) != nil
+        let stored: GestureEnrollment? = store.read(Account.enrollment).flatMap {
+            try? JSONDecoder().decode(GestureEnrollment.self, from: $0)
+        }
+        let stale = stored != nil && !(stored!.matchesCurrentGrid)
+        self.needsGestureReenrollment = stale
+        self.isEnrolled = stored != nil && !stale
+        // A stale gesture cannot open anything, so the app must not start sealed behind it.
+        self.isLocked = stale ? false : (store.read(Account.locked) == Data([1]))
+        if stale { store.remove(Account.locked) }
     }
+
+    /// Called once the user has drawn a gesture on the new pad.
+    private func clearReenrollmentNotice() { needsGestureReenrollment = false }
 
     /// Runs on every burn, in the order registered. The app puts the contact list, the identity keys,
     /// the ratchet states, the profile and the Tor circuit in here at launch; the tests put a counter.
@@ -307,13 +331,15 @@ final class StealthLock: ObservableObject {
         let unlockSalt = GestureSecret.newSalt()
         var enrollment = GestureEnrollment(unlockSalt: unlockSalt,
                                            unlockDigest: GestureSecret.digest(gesture, salt: unlockSalt),
-                                           duressSalt: nil, duressDigest: nil)
+                                           duressSalt: nil, duressDigest: nil,
+                                           gridSize: UnlockGesture.grid)
         if let duress {
             let duressSalt = GestureSecret.newSalt()
             enrollment.duressSalt = duressSalt
             enrollment.duressDigest = GestureSecret.digest(duress, salt: duressSalt)
         }
         guard persist(enrollment) else { return false }
+        clearReenrollmentNotice()
         return true
     }
 
@@ -323,8 +349,12 @@ final class StealthLock: ObservableObject {
     }
 
     private var enrollment: GestureEnrollment? {
-        guard let data = store.read(Account.enrollment) else { return nil }
-        return try? JSONDecoder().decode(GestureEnrollment.self, from: data)
+        guard let data = store.read(Account.enrollment),
+              let decoded = try? JSONDecoder().decode(GestureEnrollment.self, from: data) else { return nil }
+        // ETAPP 17: an enrolment from the old grid is treated as absent. Comparing against it could only
+        // ever reject, and a lock that can only reject is a lock nobody can open.
+        guard decoded.matchesCurrentGrid else { return nil }
+        return decoded
     }
 
     // MARK: Opening
@@ -412,6 +442,8 @@ final class StealthLock: ObservableObject {
         onboardingCompleted = false
         isLocked = false
         failedAttempts = 0
+        // Det finns inget gammalt mönster kvar att varna om när allt är borta.
+        needsGestureReenrollment = false
         burnHandlers.forEach { $0() }
         if wasLocked { unlockHandlers.forEach { $0() } }
     }

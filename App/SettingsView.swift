@@ -33,6 +33,20 @@ struct SettingsView: View {
                         .padding(.vertical, 6)
                 }
 
+                // ETAPP 17: mönsterlåset gick från 4x4 till 3x3. En gest som ritades på det gamla
+                // rutnätet går inte att rita om på det nya, så appen säger det rakt ut i stället för att
+                // stå låst bakom ett lås utan nyckel.
+                if lock.needsGestureReenrollment {
+                    Section {
+                        Label("Rutnätet är nytt: 3x3 i stället för 4x4. Din gamla gest går inte att rita om. Rita en ny nu, så är appen skyddad igen.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Button { changing = .unlock } label: { Label("Rita ny upplåsningsgest", systemImage: "hand.draw") }
+                    } header: {
+                        Text("Mönsterlåset måste ritas om")
+                    }
+                }
+
                 Section {
                     Button { changing = .unlock } label: { Label("Byt upplåsningsgest", systemImage: "hand.draw") }
                     Button { changing = .duress } label: { Label("Byt nödgest", systemImage: "exclamationmark.triangle") }
@@ -207,12 +221,20 @@ struct GestureChangeView: View {
     /// Changing either gesture starts by proving you know the current one.
     enum Stage { case verifyCurrent, draw }
 
+    /// ETAPP 17: det finns inget att bevisa när gesten på filen ritades på ett rutnät som inte finns
+    /// längre, eller när ingen gest är inspelad alls. Att kräva den gamla gesten då vore att kräva något
+    /// ingen kan ge.
+    private var startStage: Stage { lock.isEnrolled ? .verifyCurrent : .draw }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
                 Text(stage == .verifyCurrent ? "Rita din nuvarande upplåsningsgest" : "Rita den nya gesten två gånger")
                     .font(.headline).multilineTextAlignment(.center)
-                GesturePad(style: .visible) { handle($0) }
+                GesturePad(style: .visible,
+                           judge: { (drawn: UnlockGesture?) -> GesturePad.Verdict? in
+                               drawn == nil ? GesturePad.Verdict.refused : GesturePad.Verdict.accepted
+                           }) { handle($0) }
                     .aspectRatio(1, contentMode: .fit)
                     .background(Color.black.opacity(0.9))
                     .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -223,6 +245,7 @@ struct GestureChangeView: View {
             .navigationTitle(kind.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Avbryt") { dismiss() } } }
+            .onAppear { stage = startStage }
         }
     }
 

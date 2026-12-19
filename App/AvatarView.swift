@@ -18,15 +18,26 @@ struct AvatarView: View {
             content
         }
         .frame(width: side, height: side)
-        .clipShape(Circle())
+        // ETAPP 17: samma mjuka squircle överallt i appen. Formen ligger här, i den enda vy som ritar
+        // en avatar, så att profilsidan, kontaktlistan, kontaktkortet, säkerhetscentret och karusellen
+        // inte kan hamna i otakt med varandra. Radien är en andel av sidan, inte ett fast tal, så
+        // silhuetten ser likadan ut på 28 punkter som på 122.
+        .clipShape(AvatarView.shape(side: side))
         .overlay(alignment: .bottomTrailing) {
             if showsOnlineDot {
                 Circle()
                     .fill(Color.green)
                     .frame(width: side * 0.26, height: side * 0.26)
                     .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
+                    .offset(x: side * 0.04, y: side * 0.04)
             }
         }
+    }
+
+    /// Formen, på ett ställe. Allt som vill rita en ram, en markering eller en skugga runt en avatar
+    /// ska be om den här och inte bygga en egen.
+    static func shape(side: CGFloat) -> RoundedRectangle {
+        RoundedRectangle(cornerRadius: AvatarGeometry.cornerRadius(forSide: side), style: .continuous)
     }
 
     @ViewBuilder

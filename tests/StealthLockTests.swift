@@ -3,37 +3,46 @@ import CoreGraphics
 
 @main
 struct StealthLockTests {
-    /// Draws a straight run across the top row of the grid: cells 0, 1, 2, 3.
+    /// ETAPP 17: a 3 x 3 grid has only three cells in a row, and the minimum is four, so the two test
+    /// gestures turn a corner. Across the top row and down the right side: 0, 1, 2, 5, 8.
     static func topRow() -> UnlockGesture {
-        UnlockGesture(points: (0..<40).map { CGPoint(x: Double($0) / 40.0, y: 0.1) })!
+        let across = (0..<30).map { CGPoint(x: Double($0) / 30.0, y: 0.1) }
+        let down = (0..<30).map { CGPoint(x: 0.95, y: Double($0) / 30.0) }
+        return UnlockGesture(points: across + down)!
     }
 
-    /// Down the left column: cells 0, 4, 8, 12.
+    /// Down the left column and across the bottom: 0, 3, 6, 7, 8.
     static func leftColumn() -> UnlockGesture {
-        UnlockGesture(points: (0..<40).map { CGPoint(x: 0.1, y: Double($0) / 40.0) })!
+        let down = (0..<30).map { CGPoint(x: 0.1, y: Double($0) / 30.0) }
+        let across = (0..<30).map { CGPoint(x: Double($0) / 30.0, y: 0.95) }
+        return UnlockGesture(points: down + across)!
     }
 
     static func main() throws {
         // ---------- the gesture itself ----------
 
-        precondition(topRow().cells == [0, 1, 2, 3], "FAIL: the top row must map to 0-3, got \(topRow().cells)")
-        precondition(leftColumn().cells == [0, 4, 8, 12], "FAIL: the left column must map to 0,4,8,12")
+        precondition(topRow().cells == [0, 1, 2, 5, 8],
+                     "FAIL: the top row and right side must map to 0,1,2,5,8, got \(topRow().cells)")
+        precondition(leftColumn().cells == [0, 3, 6, 7, 8],
+                     "FAIL: the left column and bottom must map to 0,3,6,7,8, got \(leftColumn().cells)")
 
         // A finger that lingers in one cell must not multiply it: speed cannot change the secret.
         let lingering = UnlockGesture(points: [CGPoint(x: 0.1, y: 0.1), CGPoint(x: 0.12, y: 0.11),
-                                               CGPoint(x: 0.4, y: 0.1), CGPoint(x: 0.42, y: 0.12),
-                                               CGPoint(x: 0.6, y: 0.1), CGPoint(x: 0.9, y: 0.1)])
-        precondition(lingering?.cells == [0, 1, 2, 3], "FAIL: repeats within one cell must collapse")
+                                               CGPoint(x: 0.5, y: 0.1), CGPoint(x: 0.52, y: 0.12),
+                                               CGPoint(x: 0.9, y: 0.1), CGPoint(x: 0.92, y: 0.12),
+                                               CGPoint(x: 0.9, y: 0.5), CGPoint(x: 0.92, y: 0.52)])
+        precondition(lingering?.cells == [0, 1, 2, 5], "FAIL: repeats within one cell must collapse")
 
         precondition(UnlockGesture(points: [CGPoint(x: 0.1, y: 0.1), CGPoint(x: 0.4, y: 0.1)]) == nil,
                      "FAIL: a two-cell path is below the minimum and must be refused")
         precondition(UnlockGesture(cells: [0, 1, 2]) == nil, "FAIL: three cells is below the minimum")
-        precondition(UnlockGesture(cells: [0, 1, 2, 16]) == nil, "FAIL: a cell outside the grid must be refused")
+        precondition(UnlockGesture(cells: [0, 1, 2, 9]) == nil, "FAIL: a cell outside the grid must be refused")
 
         // A finger that slides off the edge is clamped back onto the pad, not thrown away.
-        let offEdge = UnlockGesture(points: [CGPoint(x: -0.4, y: 0.1), CGPoint(x: 0.3, y: 0.1),
-                                             CGPoint(x: 0.6, y: 0.1), CGPoint(x: 1.9, y: 0.1)])
-        precondition(offEdge?.cells == [0, 1, 2, 3], "FAIL: points outside the unit square must clamp")
+        let offEdge = UnlockGesture(points: [CGPoint(x: -0.4, y: 0.1), CGPoint(x: 0.5, y: 0.1),
+                                             CGPoint(x: 1.9, y: 0.1), CGPoint(x: 1.9, y: 0.5),
+                                             CGPoint(x: 1.9, y: 1.9)])
+        precondition(offEdge?.cells == [0, 1, 2, 5, 8], "FAIL: points outside the unit square must clamp")
 
         // ---------- the stored secret ----------
 
@@ -82,7 +91,7 @@ struct StealthLockTests {
         precondition(afterRelaunch.onboardingCompleted, "FAIL: onboarding must survive a relaunch")
 
         // A wrong gesture is refused and leaves the lock closed.
-        let wrong = UnlockGesture(cells: [3, 2, 1, 0])!
+        let wrong = UnlockGesture(cells: [8, 5, 2, 1, 0])!
         precondition(afterRelaunch.attempt(wrong) == .rejected, "FAIL: a wrong gesture must be rejected")
         precondition(afterRelaunch.isLocked, "FAIL: a rejected gesture must leave the lock closed")
         precondition(afterRelaunch.failedAttempts == 1, "FAIL: the attempt must be counted")
@@ -548,11 +557,231 @@ struct StealthLockTests {
         precondition(devLock.isLocked != DevUnlock.enabled, "FAIL: luckans lage ska avgora om appen oppnas")
         precondition(!devLock.devUnlock(), "FAIL: en redan oppen app har inget att oppna")
 
+
+        // ---------- ETAPP 17: rutnatet, linsen och ritytans fysik ----------
+
+        // Rutnatet ar 3 x 3. Nio punkter, och minimilangden star kvar.
+        precondition(UnlockGesture.grid == 3, "FAIL: rutnatet ska vara 3 x 3")
+        precondition(UnlockGesture.cellCount == 9, "FAIL: nio punkter")
+        precondition(UnlockGesture.minimumCells == 4, "FAIL: minst fyra punkter star kvar som krav")
+        // En bana genom cell 9 fanns pa det gamla rutnatet och far inte finnas pa det nya.
+        precondition(UnlockGesture(cells: [0, 1, 2, 9]) == nil, "FAIL: cell 9 finns inte pa ett 3 x 3-rutnat")
+        precondition(UnlockGesture(cells: [0, 1, 2, 5]) != nil, "FAIL: en bana inom rutnatet ska tas emot")
+        precondition(UnlockGesture(cells: [0, 1, 2]) == nil, "FAIL: tre punkter ar for kort")
+
+        // Punkterna ligger dar fingret faktiskt drar: raden i mitten gar rakt genom mitten.
+        let topLeftCell = UnlockGesture(points: [CGPoint(x: 0.05, y: 0.05)])
+        precondition(topLeftCell == nil, "FAIL: en enda punkt ar ingen bana")
+        let middleRow = UnlockGesture(points: (0..<30).map { CGPoint(x: Double($0) / 30.0, y: 0.5) })
+        precondition(middleRow?.cells == [3, 4, 5], "FAIL: mittenraden ska vara cell 3, 4 och 5, var \(middleRow?.cells.map { String($0) }.joined(separator: ",") ?? "nil")")
+        let diagonal = UnlockGesture(points: (0..<30).map { CGPoint(x: Double($0) / 30.0, y: Double($0) / 30.0) })
+        precondition(diagonal?.cells == [0, 4, 8], "FAIL: diagonalen ska vara 0, 4, 8")
+
+        // En gest som ritades pa det gamla rutnatet gar inte att rita om pa det nya. Den far INTE lamna
+        // appen last, for da finns ett las utan nyckel.
+        let staleStore = InMemoryStealthStore()
+        let staleLock = StealthLock(store: staleStore)
+        precondition(staleLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: provet behover en gest pa filen")
+        staleLock.completeOnboarding()
+        staleLock.lock()
+        var stored = try! JSONSerialization.jsonObject(
+            with: staleStore.read(StealthLock.Account.enrollment)!) as! [String: Any]
+        precondition(stored["gridSize"] as? Int == 3, "FAIL: en ny gest ska minnas vilket rutnat den ritades pa")
+        stored["gridSize"] = 4
+        staleStore.write(try! JSONSerialization.data(withJSONObject: stored),
+                         account: StealthLock.Account.enrollment)
+        let afterUpgrade = StealthLock(store: staleStore)
+        precondition(!afterUpgrade.isLocked, "FAIL: en app far aldrig starta last bakom en gest som inte gar att rita")
+        precondition(!afterUpgrade.isEnrolled, "FAIL: en gest fran ett annat rutnat raknas inte som inspelad")
+        precondition(afterUpgrade.needsGestureReenrollment, "FAIL: appen ska saga att gesten maste ritas om")
+        precondition(!afterUpgrade.verifiesUnlockGesture(topRow()),
+                     "FAIL: den gamla gesten far inte kunna verifieras mot det nya rutnatet")
+        precondition(afterUpgrade.attempt(topRow()) == .opened,
+                     "FAIL: utan giltig gest ska appen vara oppen, inte omojlig att oppna")
+        // Och nar en ny gest ritats ar varningen borta.
+        precondition(afterUpgrade.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: en ny gest ska kunna spelas in")
+        precondition(!afterUpgrade.needsGestureReenrollment, "FAIL: varningen ska slockna nar gesten ritats om")
+        precondition(afterUpgrade.verifiesUnlockGesture(topRow()), "FAIL: den nya gesten ska verifieras")
+
+        // Ritytans fysik. Punkternas lagen och vad fingret snappar till.
+        let pad = CGSize(width: 240, height: 240)
+        precondition(GesturePadPhysics.unitPoint(forCell: 0) == CGPoint(x: 1.0 / 6, y: 1.0 / 6),
+                     "FAIL: forsta punkten ska ligga i mitten av sin ruta")
+        precondition(GesturePadPhysics.unitPoint(forCell: 4) == CGPoint(x: 0.5, y: 0.5),
+                     "FAIL: mittpunkten ska ligga i mitten")
+        precondition(GesturePadPhysics.unitPoint(forCell: 8) == CGPoint(x: 5.0 / 6, y: 5.0 / 6),
+                     "FAIL: sista punkten ska ligga i mitten av sin ruta")
+        let centreOfPad = GesturePadPhysics.position(forCell: 4, in: pad)
+        precondition(centreOfPad == CGPoint(x: 120, y: 120), "FAIL: mittpunkten ska ligga mitt pa plattan")
+        precondition(GesturePadPhysics.snapTarget(for: centreOfPad, in: pad, used: []) == 4,
+                     "FAIL: ett finger pa punkten ska snappa till den")
+        precondition(GesturePadPhysics.snapTarget(for: centreOfPad, in: pad, used: [4]) == nil,
+                     "FAIL: en redan anvand punkt ska inte tas igen")
+        // Precis inom och precis utanfor radien.
+        let justInside = CGPoint(x: 120 + GesturePadPhysics.snapRadius - 1, y: 120)
+        let justOutside = CGPoint(x: 120 + GesturePadPhysics.snapRadius + 1, y: 120)
+        precondition(GesturePadPhysics.snapTarget(for: justInside, in: pad, used: []) == 4,
+                     "FAIL: innanfor radien ska punkten knappa fast")
+        precondition(GesturePadPhysics.snapTarget(for: justOutside, in: pad, used: []) != 4,
+                     "FAIL: utanfor radien ska mittpunkten inte ta fingret")
+        precondition(GesturePadPhysics.snapRadius == 26, "FAIL: radien ska vara 26 punkter")
+        // Nar tva punkter ligger inom radien vinner den narmaste, sa att ett drag aldrig hoppar fel.
+        let betweenTwo = CGPoint(x: 60, y: 42)
+        if let claimedCell = GesturePadPhysics.snapTarget(for: betweenTwo, in: pad, used: []) {
+            let here = GesturePadPhysics.position(forCell: claimedCell, in: pad)
+            let near = hypot(betweenTwo.x - here.x, betweenTwo.y - here.y)
+            for other in 0..<9 where other != claimedCell {
+                let at = GesturePadPhysics.position(forCell: other, in: pad)
+                let far = hypot(betweenTwo.x - at.x, betweenTwo.y - at.y)
+                precondition(far >= near - 0.0001, "FAIL: en langre bort liggande punkt tog fingret")
+            }
+        }
+
+        // Traden smalnar av ju langre den dras, och aldrig at fel hall.
+        precondition(GesturePadPhysics.threadWidth(atFraction: 0, dragged: 0) == GesturePadPhysics.threadBaseWidth,
+                     "FAIL: traden ska vara full bredd dar den lamnar punkten")
+        let shortPull = GesturePadPhysics.threadWidth(atFraction: 1, dragged: 10)
+        let longPull = GesturePadPhysics.threadWidth(atFraction: 1, dragged: 400)
+        precondition(longPull < shortPull, "FAIL: ett langre drag ska ge en tunnare spets")
+        precondition(longPull >= GesturePadPhysics.threadTipWidth - 0.0001,
+                     "FAIL: spetsen ska aldrig bli tunnare an sitt minimum")
+        precondition(GesturePadPhysics.threadWidth(atFraction: 2, dragged: 400)
+                     == GesturePadPhysics.threadWidth(atFraction: 1, dragged: 400),
+                     "FAIL: en andel over ett ska klippas")
+
+        // Upprullningen: sista segmentet forst, 50 ms isar, och hela svaret far plats.
+        precondition(GesturePadPhysics.rollbackStagger == 0.05, "FAIL: 50 ms mellan segmenten")
+        precondition(GesturePadPhysics.rollbackDelay(forSegment: 3, of: 4) == 0,
+                     "FAIL: det sista segmentet ska rullas in forst")
+        precondition(abs(GesturePadPhysics.rollbackDelay(forSegment: 0, of: 4) - 0.15) < 0.0001,
+                     "FAIL: det forsta segmentet ska rullas in sist")
+        precondition(GesturePadPhysics.rollbackDelay(forSegment: 0, of: 0) == 0,
+                     "FAIL: noll segment ska inte rakna")
+        precondition(GesturePadPhysics.rollbackTotal(segments: 4) > GesturePadPhysics.shakeDuration,
+                     "FAIL: upprullningen ska ligga efter skakningen, inte ovanpa den")
+        precondition(GesturePadPhysics.shakeDistance == 10 && GesturePadPhysics.shakeDuration == 0.40,
+                     "FAIL: skakningen ska vara 10 punkter pa 400 ms")
+
+        // Acceptansen: punkterna poppar i ritordning, 60 ms isar, och ljusvagen tar 0,7 s.
+        precondition(GesturePadPhysics.popDelay(forPoint: 0) == 0, "FAIL: forsta punkten poppar direkt")
+        precondition(abs(GesturePadPhysics.popDelay(forPoint: 4) - 0.24) < 0.0001,
+                     "FAIL: 60 ms mellan punkterna")
+        precondition(GesturePadPhysics.lightWaveProgress(elapsed: 0) == 0, "FAIL: ljusvagen borjar vid noll")
+        precondition(abs(GesturePadPhysics.lightWaveProgress(elapsed: 0.35) - 0.5) < 0.0001,
+                     "FAIL: halva vagen efter halva tiden")
+        precondition(GesturePadPhysics.lightWaveProgress(elapsed: 5) == 1, "FAIL: ljusvagen slutar vid ett")
+        precondition(GesturePadPhysics.twangAmplitude == 7, "FAIL: utslaget ska vara 7 punkter")
+        precondition(GesturePadPhysics.twangDamping < 0.3,
+                     "FAIL: fjadern ska vara underdampad, annars ringer segmentet inte ut")
+        precondition(GesturePadPhysics.dotSwell == 1.30, "FAIL: punkten ska svalla till 130 %")
+        precondition(GesturePadPhysics.ringFrom == 0.50 && GesturePadPhysics.ringTo == 1.70,
+                     "FAIL: ringen ska ga fran 50 % till 170 %")
+        precondition(GesturePadPhysics.ringDuration == 0.45, "FAIL: ringen ska ta 450 ms")
+
+        // ---------- ETAPP 17: kameralinsen over avatarkarusellen ----------
+
+        precondition(AvatarLens.side == 72 && AvatarLens.spacing == 18,
+                     "FAIL: rutorna ska vara 72 punkter med 18 punkters mellanrum")
+        precondition(AvatarLens.stride == 90, "FAIL: steget ar rutan plus mellanrummet")
+        precondition(AvatarLens.sigma == 68, "FAIL: linsen ska vara 68 punkter bred")
+
+        // Mitten: 170 %, full skarpa, full mattnad.
+        precondition(abs(AvatarLens.scale(distance: 0) - 1.70) < 0.0001, "FAIL: mittrutan ska vara 170 %")
+        precondition(AvatarLens.blur(distance: 0) < 0.0001, "FAIL: mittrutan ska vara helt skarp")
+        precondition(abs(AvatarLens.opacity(distance: 0) - 1) < 0.0001, "FAIL: mittrutan ska vara helt synlig")
+        precondition(abs(AvatarLens.saturation(distance: 0) - 1) < 0.0001, "FAIL: mittrutan ska ha full mattnad")
+
+        // Ett steg bort: naturlig storlek, 40-50 % dimning, 2,5-3,0 punkters oskarpa.
+        let oneStep = AvatarLens.stride
+        let neighbourScale = AvatarLens.scale(distance: oneStep)
+        precondition(abs(neighbourScale - 1.0) < 0.05,
+                     "FAIL: grannrutan ska vara tillbaka pa naturlig storlek, var \(neighbourScale)")
+        let dimming = 1 - AvatarLens.opacity(distance: oneStep)
+        precondition(dimming >= 0.40 && dimming <= 0.50,
+                     "FAIL: grannrutan ska dimmas 40-50 %, var \(dimming)")
+        let neighbourBlur = AvatarLens.blur(distance: oneStep)
+        precondition(neighbourBlur >= 2.5 && neighbourBlur <= 3.0,
+                     "FAIL: grannrutan ska ha 2,5-3,0 punkters oskarpa, var \(neighbourBlur)")
+
+        // Yttre rutor vilar pa 86 %.
+        precondition(abs(AvatarLens.scale(distance: oneStep * 3) - AvatarLens.restScale) < 0.001,
+                     "FAIL: yttre rutor ska vila pa 86 %")
+        precondition(AvatarLens.restScale == 0.86, "FAIL: vilolaget ar 86 %")
+        precondition(AvatarLens.peakScale == 1.70, "FAIL: toppen ar 170 %")
+
+        // Vikten ligger alltid mellan noll och ett, och faller monotont fran mitten.
+        var lastFocus = 1.0
+        var at: CGFloat = 0
+        while at <= oneStep * 6 {
+            let f = AvatarLens.focus(distance: at)
+            precondition(f >= 0 && f <= 1, "FAIL: vikten gick utanfor noll till ett vid \(at)")
+            precondition(f <= lastFocus + 0.0001, "FAIL: vikten steg igen vid \(at)")
+            lastFocus = f
+            precondition(AvatarLens.scale(distance: at) <= AvatarLens.peakScale + 0.0001,
+                         "FAIL: skalan gick over toppen vid \(at)")
+            precondition(AvatarLens.scale(distance: at) >= AvatarLens.restScale - 0.0001,
+                         "FAIL: skalan gick under vilolaget vid \(at)")
+            at += 5
+        }
+        // Linsen ar symmetrisk: vanster och hoger om mitten ser likadana ut.
+        precondition(abs(AvatarLens.scale(distance: -oneStep) - AvatarLens.scale(distance: oneStep)) < 0.0001,
+                     "FAIL: linsen ska vara symmetrisk")
+
+        // erf-integralen: grannarna flyttas utat, at ratt hall, och tillrackligt langt for att inte
+        // overlappa den forstorade mittrutan.
+        precondition(AvatarLens.offset(distance: 0) == 0, "FAIL: mittrutan flyttas inte")
+        precondition(AvatarLens.offset(distance: oneStep) > 0, "FAIL: grannen till hoger flyttas at hoger")
+        precondition(AvatarLens.offset(distance: -oneStep) < 0, "FAIL: grannen till vanster flyttas at vanster")
+        precondition(abs(AvatarLens.offset(distance: -oneStep) + AvatarLens.offset(distance: oneStep)) < 0.0001,
+                     "FAIL: forskjutningen ska vara spegelvand")
+        let grownHalf = AvatarLens.side * AvatarLens.peakScale / 2
+        let neighbourHalf = AvatarLens.side * neighbourScale / 2
+        let pushed = oneStep + AvatarLens.offset(distance: oneStep)
+        precondition(pushed - neighbourHalf >= grownHalf,
+                     "FAIL: grannrutan overlappar den forstorade mittrutan: \(pushed - neighbourHalf) mot \(grownHalf)")
+
+        // Och ingen av de narmaste rutorna ror nagon annan, oavsett var linsen star.
+        for focusedSlot in 0..<6 {
+            for slot in 0..<5 {
+                let clearance = AvatarLens.gap(betweenSlot: slot, and: slot + 1, focusedSlot: focusedSlot)
+                precondition(clearance >= -0.0001,
+                             "FAIL: ruta \(slot) och \(slot + 1) overlappar nar \(focusedSlot) ar i fokus: \(clearance)")
+            }
+        }
+
+        // Vilket steg karusellen landat pa, ocksa utanfor listan.
+        precondition(AvatarLens.focusedSlot(scrollOffset: 0, count: 5) == 0, "FAIL: noll ar forsta rutan")
+        precondition(AvatarLens.focusedSlot(scrollOffset: oneStep * 2, count: 5) == 2, "FAIL: tva steg in")
+        precondition(AvatarLens.focusedSlot(scrollOffset: oneStep * 2 + 10, count: 5) == 2,
+                     "FAIL: narmaste steg vinner")
+        precondition(AvatarLens.focusedSlot(scrollOffset: oneStep * 99, count: 5) == 4,
+                     "FAIL: bortom listan ar sista rutan")
+        precondition(AvatarLens.focusedSlot(scrollOffset: -500, count: 5) == 0,
+                     "FAIL: fore listan ar forsta rutan")
+        precondition(AvatarLens.focusedSlot(scrollOffset: 0, count: 0) == 0, "FAIL: en tom lista ska inte krascha")
+
+        // Samma form overallt: radien ar en andel av sidan och foljer med nar sidan andras.
+        precondition(AvatarGeometry.cornerRatio == 0.30, "FAIL: radien ska vara 30 % av sidan")
+        precondition(abs(AvatarGeometry.cornerRadius(forSide: 72) - 21.6) < 0.0001,
+                     "FAIL: 72 punkter ger 21,6")
+        precondition(AvatarGeometry.cornerRadius(forSide: 44) < AvatarGeometry.cornerRadius(forSide: 96),
+                     "FAIL: en storre avatar ska ha en storre radie, annars ar det inte samma form")
+        precondition(AvatarGeometry.cssRadiusPercent == 30,
+                     "FAIL: chattsidans radie maste vara samma andel som appens")
+
+        // Skrivsignalen ar en systemnotis bland de andra, och vokabularen ar fortfarande sluten.
+        precondition(SystemNotice(rawValue: "typing") == .typing, "FAIL: skrivsignalen ska finnas")
+        precondition(SystemNotice(rawValue: "whatever") == nil, "FAIL: vokabularen ska vara sluten")
+        precondition(SystemNotice.allCases.count == 2, "FAIL: tva notiser: skarmdump och skriver")
+
         print("PASS: gesture grid and stretched secrets, lock that survives a relaunch, silent duress burn, "
             + "lock and unlock handler order, burn-after-reading policy and clock, "
             + "five-second hold with cancel window, profile defaults and wipe, drop code and sealed drops, "
             + "light theme as the first-start default and a legacy profile that still decodes, "
             + "voice memo clock, twelve samples a second, thirty merged bars and scrub bounds, "
-            + "a BURN digit that never shows zero before the burn, and the dev unlock switch")
+            + "a BURN digit that never shows zero before the burn, the dev unlock switch, "
+            + "a 3x3 grid that refuses the old cells and never leaves the app sealed behind a stale gesture, "
+            + "snap radius, taper, rollback order and the success sequence, "
+            + "and a camera lens whose erf offset keeps every tile clear of its neighbours")
     }
 }
