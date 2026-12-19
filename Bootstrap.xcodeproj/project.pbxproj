@@ -4,6 +4,16 @@
  classes = {};
  objectVersion = 56;
  objects = {
+  B00000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEgressGate.swift; sourceTree = "<group>"; };
+  B00000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSessionManager.swift; sourceTree = "<group>"; };
+  B00000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceModifier.swift; sourceTree = "<group>"; };
+  B00000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPipeline.swift; sourceTree = "<group>"; };
+  B00000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlayback.swift; sourceTree = "<group>"; };
+  B00000000000000000000002 = {isa = PBXBuildFile; fileRef = B00000000000000000000001; };
+  B00000000000000000000004 = {isa = PBXBuildFile; fileRef = B00000000000000000000003; };
+  B00000000000000000000006 = {isa = PBXBuildFile; fileRef = B00000000000000000000005; };
+  B00000000000000000000008 = {isa = PBXBuildFile; fileRef = B00000000000000000000007; };
+  B00000000000000000000010 = {isa = PBXBuildFile; fileRef = B00000000000000000000009; };
   A00000000000000000000001 = {isa = PBXBuildFile; fileRef = A00000000000000000000002; };
   A00000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BootstrapApp.swift; sourceTree = "<group>"; };
   A00000000000000000000015 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RabbitV1.swift; sourceTree = "<group>"; };
@@ -19,9 +29,9 @@
   A00000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
   A00000000000000000000004 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Bootstrap.app; sourceTree = BUILT_PRODUCTS_DIR; };
   A00000000000000000000005 = {isa = PBXGroup; children = (A00000000000000000000006,A00000000000000000000007); sourceTree = "<group>"; };
-  A00000000000000000000006 = {isa = PBXGroup; children = (A00000000000000000000002,A00000000000000000000003,A00000000000000000000013,A00000000000000000000015,A00000000000000000000017,A00000000000000000000019,A0000000000000000000001B,A0000000000000000000001D); path = App; sourceTree = "<group>"; };
+  A00000000000000000000006 = {isa = PBXGroup; children = (A00000000000000000000002,A00000000000000000000003,A00000000000000000000013,A00000000000000000000015,A00000000000000000000017,A00000000000000000000019,A0000000000000000000001B,A0000000000000000000001D,B00000000000000000000001,B00000000000000000000003,B00000000000000000000005,B00000000000000000000007,B00000000000000000000009); path = App; sourceTree = "<group>"; };
   A00000000000000000000007 = {isa = PBXGroup; children = (A00000000000000000000004); name = Products; sourceTree = "<group>"; };
-  A00000000000000000000008 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001,A00000000000000000000016,A00000000000000000000018,A0000000000000000000001A,A0000000000000000000001C); runOnlyForDeploymentPostprocessing = 0; };
+  A00000000000000000000008 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001,A00000000000000000000016,A00000000000000000000018,A0000000000000000000001A,A0000000000000000000001C,B00000000000000000000002,B00000000000000000000004,B00000000000000000000006,B00000000000000000000008,B00000000000000000000010); runOnlyForDeploymentPostprocessing = 0; };
   A00000000000000000000009 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
   A0000000000000000000000A = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000014,A0000000000000000000001E); runOnlyForDeploymentPostprocessing = 0; };
   A0000000000000000000000B = {isa = PBXNativeTarget; buildConfigurationList = A0000000000000000000000D; buildPhases = (A00000000000000000000008,A00000000000000000000009,A0000000000000000000000A); buildRules = (); dependencies = (); name = Bootstrap; productName = Bootstrap; productReference = A00000000000000000000004; productType = "com.apple.product-type.application"; };
