@@ -35,6 +35,9 @@ jobs:
         run: bash scripts/test-identity-manager.sh
       - name: Tor transport fail-closed tests
         run: bash scripts/test-tor-transport.sh
+
+      - name: Stealth Lock, BURN and profile tests
+        run: bash scripts/test-stealth-lock.sh
       - name: StudioBridge regression tests
         run: node --test tests/studio-bridge.test.mjs
       - name: Cache verified Tor xcframework

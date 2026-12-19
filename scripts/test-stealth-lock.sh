@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+# ETAPP 13: kontrollerar Stealth Lock, nodgesten, fem-sekundersnedrakningen, profilen och drop-koden.
+# Keychain och UIKit finns inte i ett kommandoradsbygge, darfor kors lasets lagring mot
+# InMemoryStealthStore och harstrukturen bakom knappen testas som ren aritmetik.
+xcrun --sdk macosx swiftc -parse-as-library \
+  App/IdentityManager.swift \
+  App/CryptoEnvelopeEngine.swift \
+  App/StealthLock.swift \
+  App/ProfileStore.swift \
+  App/DropInbox.swift \
+  tests/StealthLockTests.swift \
+  -o "$tmp/stealth-lock-tests"
+"$tmp/stealth-lock-tests"

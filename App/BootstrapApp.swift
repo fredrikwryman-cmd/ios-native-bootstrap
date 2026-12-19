@@ -137,6 +137,10 @@ struct NotePreviewCard: View {
 }
 
 struct NotesTabView: View {
+    @ObservedObject var inbox: DropInboxModel
+    @ObservedObject private var profiles: ProfileStore = .shared
+    @State private var showDropCode = false
+    @State private var copiedCode = false
     @State private var draft = ""
     @State private var ttl: NotesTTL = .day
     @State private var protectedNote = false
@@ -182,6 +186,62 @@ struct NotesTabView: View {
                         if uncertainCreate { Button("Bekrafta nytt försök") { uncertainCreate = false; statusMessage = nil }.disabled(creating) } else { Button { createNote() } label: { Label("Skapa engångslänk", systemImage: "lock.fill").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(.green).disabled(!canEncrypt) }
                     }
                 }
+                Section {
+                    HStack {
+                        Text(showDropCode ? DropCode.grouped(profiles.profile.dropCode) : "···· ···· ···· ····")
+                            .font(.system(.body, design: .monospaced))
+                            .textSelection(.enabled)
+                        Spacer()
+                        Button { showDropCode.toggle() } label: {
+                            Image(systemName: showDropCode ? "eye.slash" : "eye")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(showDropCode ? "Dölj drop-kod" : "Visa drop-kod")
+                    }
+                    HStack(spacing: 12) {
+                        Button { UIPasteboard.general.string = DropCode.grouped(profiles.profile.dropCode); copiedCode = true } label: {
+                            Label("Kopiera", systemImage: "doc.on.doc").frame(maxWidth: .infinity)
+                        }.buttonStyle(.bordered)
+                        Button { profiles.rollDropCode(); inbox.purge(); copiedCode = false; showDropCode = true } label: {
+                            Label("Ny kod", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
+                        }.buttonStyle(.bordered)
+                    }
+                    if copiedCode { Text("Drop-koden är kopierad.").font(.caption).foregroundStyle(.green) }
+                } header: {
+                    Text("Din drop-kod")
+                } footer: {
+                    Text("Skriv in koden på rabbitnotes.se för att skicka en engångsanteckning hit. Koden är hela hemligheten: både kön och nyckeln härleds ur den, så servern ser bara en stängd blob. En ny kod gör den gamla värdelös.")
+                }
+
+                Section {
+                    if inbox.drops.isEmpty {
+                        Text("Inga mottagna anteckningar.").font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(inbox.drops) { drop in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(drop.text).font(.body).textSelection(.enabled)
+                                HStack {
+                                    Text(drop.receivedAt.formatted(date: .omitted, time: .shortened))
+                                        .font(.caption2).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("Radera", role: .destructive) { inbox.forget(drop) }.font(.caption)
+                                }
+                            }.padding(.vertical, 2)
+                        }
+                    }
+                    Button { Task { await inbox.refresh() } } label: {
+                        HStack {
+                            Label("Hämta nya", systemImage: "tray.and.arrow.down").frame(maxWidth: .infinity)
+                            if inbox.busy { ProgressView() }
+                        }
+                    }.buttonStyle(.bordered).disabled(inbox.busy)
+                    if let status = inbox.status { Text(status).font(.caption).foregroundStyle(.secondary) }
+                } header: {
+                    Text("Mottagna anteckningar")
+                } footer: {
+                    Text("Mottagna anteckningar ligger bara i minnet. De försvinner när appen stängs, låses eller brinner.")
+                }
+
                 Section("Öppna mottagen engångsanteckning") {
                     TextField("Klistra in https://rabbitnotes.se...", text: $incomingLink).font(.system(.footnote, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never)
                     Button { if let url = parsedIncomingURL { incomingLink = ""; readerURL = url } } label: { Label("Öppna anteckning", systemImage: "lock.open").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).disabled(parsedIncomingURL == nil)
@@ -190,6 +250,8 @@ struct NotesTabView: View {
             }
             .navigationTitle("Anteckningar").autocorrectionDisabled(false)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarLeading) { BurnButton() } }
+            .task { await inbox.refresh() }
             .onChange(of: protectedNote) { _, enabled in if !enabled { password = "" } }
             .sheet(item: $readerURL) { url in NativeNoteReader(url: url) { outcome in switch outcome { case .opened: statusMessage = "Anteckningen öppnades och har raderas från servern."; case .unavailable: statusMessage = "Anteckningen är redan öppnad, återkallad eller utgången."; case .uncertain: statusMessage = "Öppningen kunde inte bekräftas." } } }
         }

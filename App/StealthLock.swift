@@ -1,0 +1,362 @@
+import Foundation
+import Combine
+import CoreGraphics
+import CryptoKit
+
+// MARK: - Secure storage
+
+/// The small amount of state the lock has to survive a force-quit and a reboot. The Keychain is the
+/// only store on iOS that does, and it gets the same protection as the identity keys: readable after
+/// the first unlock, bound to this device, never synchronised to iCloud.
+protocol SecureKeyValueStore: AnyObject {
+    func read(_ account: String) -> Data?
+    func write(_ data: Data, account: String)
+    func remove(_ account: String)
+}
+
+final class KeychainStealthStore: SecureKeyValueStore {
+    private let service = "se.rabbitnotes.ios.stealth.v1"
+
+    func read(_ account: String) -> Data? {
+        var res: AnyObject?
+        guard SecItemCopyMatching([kSecClass as String: kSecClassGenericPassword,
+                                   kSecAttrService as String: service,
+                                   kSecAttrAccount as String: account,
+                                   kSecReturnData as String: true,
+                                   kSecMatchLimit as String: kSecMatchLimitOne] as CFDictionary, &res) == errSecSuccess,
+              let data = res as? Data else { return nil }
+        return data
+    }
+
+    func write(_ data: Data, account: String) {
+        remove(account)
+        SecItemAdd([kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: service,
+                    kSecAttrAccount as String: account,
+                    kSecValueData as String: data,
+                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+                    kSecAttrSynchronizable as String: false] as CFDictionary, nil)
+    }
+
+    func remove(_ account: String) {
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                       kSecAttrService as String: service,
+                       kSecAttrAccount as String: account] as CFDictionary)
+    }
+}
+
+/// The test binaries run as plain command-line tools and have no Keychain of their own.
+final class InMemoryStealthStore: SecureKeyValueStore {
+    private var items: [String: Data] = [:]
+    init() {}
+    func read(_ account: String) -> Data? { items[account] }
+    func write(_ data: Data, account: String) { items[account] = data }
+    func remove(_ account: String) { items.removeValue(forKey: account) }
+    /// Only for tests: proves that a burn really empties the store rather than overwriting one key.
+    var storedAccounts: [String] { items.keys.sorted() }
+}
+
+// MARK: - The hold
+
+/// The arithmetic behind the hold, kept free of SwiftUI and of timers so the thresholds can be tested
+/// rather than eyeballed.
+enum BurnCountdown {
+    /// A press shorter than this is a tap, and a tap seals the app.
+    static let shortPress: TimeInterval = 0.3
+    /// A press this long destroys everything.
+    static let total: TimeInterval = 5.0
+
+    enum PressOutcome: Equatable {
+        case stealthLock
+        /// Let go after the tap window but before the end: nothing happens, by design.
+        case cancelled
+        case totalBurn
+    }
+
+    static func outcome(forPressOf elapsed: TimeInterval) -> PressOutcome {
+        if elapsed < shortPress { return .stealthLock }
+        if elapsed >= total { return .totalBurn }
+        return .cancelled
+    }
+
+    /// 5 at the start, then 4, 3, 2, 1 and finally 0 at the moment of the burn.
+    static func secondsLeft(elapsed: TimeInterval) -> Int {
+        guard elapsed > 0 else { return Int(total) }
+        return max(0, Int(total) - Int(elapsed.rounded(.down)))
+    }
+
+    /// One full revolution of the ring per second.
+    static func ringProgress(elapsed: TimeInterval) -> Double {
+        guard elapsed > 0 else { return 0 }
+        if elapsed >= total { return 1 }
+        return elapsed - elapsed.rounded(.down)
+    }
+
+    /// How many whole seconds have gone by, which is also how many haptic pulses should have fired.
+    static func pulses(elapsed: TimeInterval) -> Int {
+        guard elapsed > 0 else { return 0 }
+        return min(Int(total), Int(elapsed.rounded(.down)))
+    }
+
+    /// The ring is hidden for a tap, so a quick press does not flash a countdown at the user.
+    static func showsRing(elapsed: TimeInterval) -> Bool { elapsed >= shortPress }
+}
+
+// MARK: - The gesture itself
+
+/// A drawn unlock gesture, reduced to the cells it crosses on a 4 x 4 grid. The raw coordinates are
+/// never kept and never compared: two drawings of the same shape give the same cell path, while the
+/// path is what carries the secret. Repeats of the cell you are already in are collapsed, so how fast
+/// or how slowly the shape is drawn changes nothing.
+struct UnlockGesture: Equatable {
+    static let grid = 4
+    static let cellCount = grid * grid
+    static let minimumCells = 4
+
+    let cells: [Int]
+
+    init?(cells: [Int]) {
+        guard cells.count >= Self.minimumCells,
+              cells.allSatisfy({ (0..<Self.cellCount).contains($0) }) else { return nil }
+        self.cells = cells
+    }
+
+    /// `points` are expected in the unit square. Anything outside it is clamped rather than rejected,
+    /// because a finger that slides off the edge of the pad is a normal part of drawing a shape.
+    init?(points: [CGPoint]) {
+        var path: [Int] = []
+        for point in points {
+            let x = min(max(point.x, 0), 0.999_999)
+            let y = min(max(point.y, 0), 0.999_999)
+            let column = Int(x * CGFloat(Self.grid))
+            let row = Int(y * CGFloat(Self.grid))
+            let cell = row * Self.grid + column
+            if path.last != cell { path.append(cell) }
+        }
+        self.init(cells: path)
+    }
+}
+
+/// Turns a gesture into something that can be stored without storing the gesture. A 4 x 4 grid and a
+/// short path is a small search space, so the digest is stretched: 60 000 rounds of SHA-256 over a
+/// random 32-byte salt costs a fraction of a second on the device and makes a brute force over the
+/// stored value expensive. Comparison is constant-time.
+enum GestureSecret {
+    static let rounds = 60_000
+
+    static func newSalt() -> Data {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return Data(bytes)
+    }
+
+    static func digest(_ gesture: UnlockGesture, salt: Data) -> Data {
+        var seed = Data("rabbit-stealth-gesture-v1".utf8)
+        seed.append(salt)
+        for cell in gesture.cells {
+            seed.append(UInt8(truncatingIfNeeded: cell))
+        }
+        var current = Data(SHA256.hash(data: seed))
+        for _ in 1..<rounds {
+            var round = Data(salt)
+            round.append(current)
+            current = Data(SHA256.hash(data: round))
+        }
+        return current
+    }
+
+    /// Constant time over the whole length: a mismatch in the first byte costs the same as the last.
+    static func matches(_ a: Data, _ b: Data) -> Bool {
+        guard a.count == b.count, !a.isEmpty else { return false }
+        var diff: UInt8 = 0
+        for (x, y) in zip(a, b) { diff |= x ^ y }
+        return diff == 0
+    }
+}
+
+/// What the two enrolled gestures are, and nothing else. Salts are per gesture.
+struct GestureEnrollment: Codable, Equatable {
+    var unlockSalt: Data
+    var unlockDigest: Data
+    var duressSalt: Data?
+    var duressDigest: Data?
+    var hasDuress: Bool { duressSalt != nil && duressDigest != nil }
+}
+
+// MARK: - The lock
+
+/// Owns whether the app is sealed, what opens it, and what a burn destroys.
+///
+/// Locking is deliberately the cheapest thing in here: the published flag flips first and
+/// synchronously, so the cover is up on the very next frame, and only then does the lock write to the
+/// Keychain and tell the rest of the app to empty its buffers. Persisting first would put a Keychain
+/// round trip between the press and the cover.
+final class StealthLock: ObservableObject {
+    enum Account {
+        static let locked = "locked"
+        static let enrollment = "enrollment"
+        static let onboarded = "onboarded"
+    }
+
+    enum UnlockOutcome: Equatable {
+        /// The real gesture. The app opens.
+        case opened
+        /// The duress gesture. The app opens exactly as above, and everything is already gone.
+        case duress
+        case rejected
+    }
+
+    static let shared = StealthLock(store: KeychainStealthStore())
+
+    private let store: SecureKeyValueStore
+    private var burnHandlers: [() -> Void] = []
+    private var lockHandlers: [() -> Void] = []
+
+    @Published private(set) var isLocked: Bool
+    @Published private(set) var onboardingCompleted: Bool
+    @Published private(set) var isEnrolled: Bool
+    /// Counts rejected attempts in this run only. Never persisted: a count on disk is itself a signal.
+    @Published private(set) var failedAttempts = 0
+
+    init(store: SecureKeyValueStore) {
+        self.store = store
+        self.isLocked = store.read(Account.locked) == Data([1])
+        self.onboardingCompleted = store.read(Account.onboarded) == Data([1])
+        self.isEnrolled = store.read(Account.enrollment) != nil
+    }
+
+    /// Runs on every burn, in the order registered. The app puts the contact list, the identity keys,
+    /// the ratchet states, the profile and the Tor circuit in here at launch; the tests put a counter.
+    func onBurn(_ handler: @escaping () -> Void) { burnHandlers.append(handler) }
+
+    /// Runs every time the lock closes, after the cover is already up: emptying the audio and message
+    /// buffers in RAM and taking the Tor session down belong here, not in front of the cover.
+    func onLock(_ handler: @escaping () -> Void) { lockHandlers.append(handler) }
+
+    // MARK: Locking
+
+    func lock() {
+        guard !isLocked else { return }
+        isLocked = true
+        failedAttempts = 0
+        store.write(Data([1]), account: Account.locked)
+        lockHandlers.forEach { $0() }
+    }
+
+    private func unlock() {
+        isLocked = false
+        failedAttempts = 0
+        store.remove(Account.locked)
+    }
+
+    // MARK: Enrolment
+
+    /// Both gestures are replaced together, so a half-written pair can never be left behind.
+    @discardableResult
+    func enroll(unlock gesture: UnlockGesture, duress: UnlockGesture?) -> Bool {
+        if let duress, duress.cells == gesture.cells { return false }
+        let unlockSalt = GestureSecret.newSalt()
+        var enrollment = GestureEnrollment(unlockSalt: unlockSalt,
+                                           unlockDigest: GestureSecret.digest(gesture, salt: unlockSalt),
+                                           duressSalt: nil, duressDigest: nil)
+        if let duress {
+            let duressSalt = GestureSecret.newSalt()
+            enrollment.duressSalt = duressSalt
+            enrollment.duressDigest = GestureSecret.digest(duress, salt: duressSalt)
+        }
+        guard persist(enrollment) else { return false }
+        return true
+    }
+
+    func completeOnboarding() {
+        store.write(Data([1]), account: Account.onboarded)
+        onboardingCompleted = true
+    }
+
+    private var enrollment: GestureEnrollment? {
+        guard let data = store.read(Account.enrollment) else { return nil }
+        return try? JSONDecoder().decode(GestureEnrollment.self, from: data)
+    }
+
+    // MARK: Opening
+
+    /// The duress gesture opens the app and burns it. Nothing in the return path or in the time taken
+    /// distinguishes the two outcomes for anyone watching the screen: both open.
+    func attempt(_ gesture: UnlockGesture) -> UnlockOutcome {
+        guard let enrollment else {
+            // Nothing enrolled means nothing to protect yet. Refusing here would brick the app.
+            unlock()
+            return .opened
+        }
+        if let salt = enrollment.duressSalt, let digest = enrollment.duressDigest,
+           GestureSecret.matches(GestureSecret.digest(gesture, salt: salt), digest) {
+            burn()
+            unlock()
+            return .duress
+        }
+        if GestureSecret.matches(GestureSecret.digest(gesture, salt: enrollment.unlockSalt), enrollment.unlockDigest) {
+            unlock()
+            return .opened
+        }
+        failedAttempts += 1
+        return .rejected
+    }
+
+    // MARK: Changing a gesture
+
+    /// Read-only check, used before a gesture may be replaced. Never touches the lock state, so it
+    /// cannot be used to open the app from inside the settings sheet.
+    func verifiesUnlockGesture(_ gesture: UnlockGesture) -> Bool {
+        guard let enrollment else { return false }
+        return GestureSecret.matches(GestureSecret.digest(gesture, salt: enrollment.unlockSalt), enrollment.unlockDigest)
+    }
+
+    private func matchesDuress(_ gesture: UnlockGesture, _ enrollment: GestureEnrollment) -> Bool {
+        guard let salt = enrollment.duressSalt, let digest = enrollment.duressDigest else { return false }
+        return GestureSecret.matches(GestureSecret.digest(gesture, salt: salt), digest)
+    }
+
+    /// Replaces one gesture and keeps the other. The two are compared through their digests, because
+    /// the gestures themselves are not stored and cannot be compared directly.
+    @discardableResult
+    func replaceUnlockGesture(_ gesture: UnlockGesture) -> Bool {
+        guard var enrollment else { return false }
+        guard !matchesDuress(gesture, enrollment) else { return false }
+        let salt = GestureSecret.newSalt()
+        enrollment.unlockSalt = salt
+        enrollment.unlockDigest = GestureSecret.digest(gesture, salt: salt)
+        return persist(enrollment)
+    }
+
+    @discardableResult
+    func replaceDuressGesture(_ gesture: UnlockGesture) -> Bool {
+        guard var enrollment else { return false }
+        guard !GestureSecret.matches(GestureSecret.digest(gesture, salt: enrollment.unlockSalt), enrollment.unlockDigest) else { return false }
+        let salt = GestureSecret.newSalt()
+        enrollment.duressSalt = salt
+        enrollment.duressDigest = GestureSecret.digest(gesture, salt: salt)
+        return persist(enrollment)
+    }
+
+    private func persist(_ enrollment: GestureEnrollment) -> Bool {
+        guard let data = try? JSONEncoder().encode(enrollment) else { return false }
+        store.write(data, account: Account.enrollment)
+        isEnrolled = true
+        return true
+    }
+
+    // MARK: Burning
+
+    /// Everything this object owns goes first, so a crash halfway through still leaves no gesture and
+    /// no onboarding flag behind. Then the registered handlers run.
+    func burn() {
+        store.remove(Account.enrollment)
+        store.remove(Account.onboarded)
+        store.remove(Account.locked)
+        isEnrolled = false
+        onboardingCompleted = false
+        isLocked = false
+        failedAttempts = 0
+        burnHandlers.forEach { $0() }
+    }
+}

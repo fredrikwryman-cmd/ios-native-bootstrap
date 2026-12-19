@@ -213,6 +213,9 @@ protocol RatchetStorage: AnyObject {
     func loadState(_ key: String) -> RatchetState?
     func saveState(_ state: RatchetState, for key: String)
     func deleteState(_ key: String)
+    /// Removes every state this store holds, not just the ones a known contact points at. A burn has
+    /// to reach an orphaned state left behind by a contact that was deleted earlier.
+    func wipeAll()
 }
 
 /// Device-only, after first unlock, never synchronised to iCloud: the same protection the identity keys
@@ -244,6 +247,11 @@ final class KeychainRatchetStorage: RatchetStorage {
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                        kSecAttrAccount as String: key] as CFDictionary)
     }
+
+    func wipeAll() {
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                       kSecAttrService as String: service] as CFDictionary)
+    }
 }
 
 /// Used by the test binaries, which run as plain command-line tools and have no Keychain of their own.
@@ -253,6 +261,7 @@ final class InMemoryRatchetStorage: RatchetStorage {
     func loadState(_ key: String) -> RatchetState? { states[key] }
     func saveState(_ state: RatchetState, for key: String) { states[key] = state }
     func deleteState(_ key: String) { states.removeValue(forKey: key) }
+    func wipeAll() { states.removeAll() }
     /// Only for tests: proves a recorded envelope cannot be opened again after the state moved on.
     func snapshot(_ key: String) -> RatchetState? { states[key] }
     func restore(_ state: RatchetState, for key: String) { states[key] = state }

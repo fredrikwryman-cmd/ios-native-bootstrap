@@ -156,6 +156,13 @@ final class TorTransportManager: ObservableObject, RelayTransport {
         startFresh()
     }
 
+    /// Same rotation on demand, from the security centre. Separate from burnIdentity so the button in
+    /// the settings tab cannot be mistaken in the code for the one that destroys the keys.
+    func requestNewCircuit() {
+        engine.requestNewCircuit()
+        startFresh()
+    }
+
     private func tearDown(reportingState next: TorConnectionState?, keepingDirectory keep: Bool = false) {
         liveSession?.invalidateAndCancel()
         liveSession = nil

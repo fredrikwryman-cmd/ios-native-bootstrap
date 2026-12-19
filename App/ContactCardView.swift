@@ -1,0 +1,122 @@
+import SwiftUI
+import UIKit
+import CoreImage
+import CoreImage.CIFilterBuiltins
+
+/// Detaljsida per kontakt. Reached from the contact list and from the contact's name in the chat.
+struct ContactCardView: View {
+    let contactID: String
+    @ObservedObject var store: ContactStore = .shared
+    @ObservedObject var profiles: ProfileStore = .shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmDelete = false
+    @State private var banner: String?
+
+    private var contact: TrustedContact? { store.contact(id: contactID) }
+
+    var body: some View {
+        Group {
+            if let contact {
+                card(contact)
+            } else {
+                ContentUnavailableView("Kontakten finns inte längre", systemImage: "person.slash")
+            }
+        }
+        .navigationTitle("Kontaktkort")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarLeading) { BurnButton() } }
+    }
+
+    private func card(_ contact: TrustedContact) -> some View {
+        Form {
+            Section {
+                HStack(spacing: 14) {
+                    AvatarView(avatar: .builtIn(BuiltInAvatars.index(forID: contact.id)),
+                               initial: contact.name, side: 56)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(contact.name).font(.headline)
+                        Label(contact.verified ? "Verifierad · E2EE" : "Overifierad · E2EE",
+                              systemImage: contact.verified ? "checkmark.seal.fill" : "exclamationmark.shield")
+                            .font(.caption)
+                            .foregroundStyle(contact.verified ? .green : .secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            Section {
+                if let image = Self.qrImage(for: contact.safetyNumber) {
+                    HStack {
+                        Spacer()
+                        Image(uiImage: image)
+                            .interpolation(.none)
+                            .resizable()
+                            .frame(width: 190, height: 190)
+                            .accessibilityLabel("QR-kod med kontaktens säkerhetsnummer")
+                        Spacer()
+                    }
+                }
+                Text(contact.safetyNumber)
+                    .font(.system(.footnote, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            } header: {
+                Text("Säkerhetsnummer")
+            } footer: {
+                Text("Jämför koden eller skanna QR-koden när ni ses. Siffrorna är identiska på båda telefonerna när ingen sitter emellan.")
+            }
+
+            Section {
+                Button {
+                    store.setVerified(id: contact.id, verified: !contact.verified)
+                    banner = contact.verified ? "Verifieringen togs bort." : "Kontakten är markerad som verifierad."
+                } label: {
+                    Label(contact.verified ? "Ta bort verifiering" : "Markera som verifierad",
+                          systemImage: contact.verified ? "seal" : "checkmark.seal")
+                }
+                if let banner {
+                    Text(banner).font(.caption).foregroundStyle(.green)
+                }
+            }
+
+            Section {
+                Picker("Självförstör efter", selection: Binding(
+                    get: { contact.burnAfterReadingSeconds ?? 0 },
+                    set: { store.setBurnAfterReading(id: contact.id, seconds: $0 == 0 ? nil : $0) }
+                )) {
+                    Text("Standard (\(profiles.profile.defaultBurn.title))").tag(0)
+                    ForEach(BurnAfterReading.allCases) { option in
+                        Text(option.title).tag(option.rawValue)
+                    }
+                }
+            } header: {
+                Text("Självförstörande meddelanden")
+            }
+
+            Section {
+                Button("Radera kontakt", role: .destructive) { confirmDelete = true }
+            } footer: {
+                Text("Kontakten, kön och hela ratchet-tillståndet raderas. Gamla meddelanden går inte att öppna igen.")
+            }
+        }
+        .alert("Radera \(contact.name)?", isPresented: $confirmDelete) {
+            Button("Avbryt", role: .cancel) {}
+            Button("Radera", role: .destructive) {
+                store.removeContact(id: contact.id)
+                dismiss()
+            }
+        }
+    }
+
+    /// Rendered on the device. Nothing about the contact leaves the phone to produce it.
+    static func qrImage(for text: String) -> UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
+        let context = CIContext()
+        guard let cgImage = context.createCGImage(scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+}

@@ -21,6 +21,9 @@ struct TrustedContact: Codable, Identifiable, Equatable {
     var outboxQueueId: String?
     var outboxFetchToken: String?
     var isSelfTest: Bool?
+    /// Seconds before a message from this contact burns itself. nil means the profile's own default,
+    /// which is what every contact added before Etapp 13 decodes to.
+    var burnAfterReadingSeconds: Int?
 
     var inboxQueue: RelayQueue? {
         guard let id = inboxQueueId, let token = inboxFetchToken else { return nil }
@@ -228,6 +231,15 @@ final class ContactStore: ObservableObject {
         guard let idx = contacts.firstIndex(where: { $0.id == id }) else { return }
         contacts[idx].verified = verified; save()
     }
+
+    /// nil puts the contact back on the profile's default rather than on a fixed number, so changing
+    /// the default later still reaches them.
+    func setBurnAfterReading(id: String, seconds: Int?) {
+        guard let idx = contacts.firstIndex(where: { $0.id == id }) else { return }
+        contacts[idx].burnAfterReadingSeconds = seconds; save()
+    }
+
+    func contact(id: String) -> TrustedContact? { contacts.first(where: { $0.id == id }) }
 
     func removeContact(id: String) {
         contacts.removeAll(where: { $0.id == id })

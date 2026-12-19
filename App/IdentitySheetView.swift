@@ -86,7 +86,12 @@ struct IdentitySheetView: View {
                 } footer: { Text("Raderar dina privata nycklar i Keychain och alla kontakter omedelbart och skapar ett nytt anonymt ID.") }
             }
             .navigationTitle("Identitet & Nycklar").navigationBarTitleDisplayMode(.inline)
-            .toolbar { if !embedded { ToolbarItem(placement: .topBarTrailing) { Button("Klar") { dismiss() } } } }
+            .toolbar {
+                // The BURN button belongs in the tab's own bar, not in the modal sheet, where the
+                // sheet already covers it.
+                if embedded { ToolbarItem(placement: .topBarLeading) { BurnButton() } }
+                if !embedded { ToolbarItem(placement: .topBarTrailing) { Button("Klar") { dismiss() } } }
+            }
             .onAppear { aliasDraft = identity.displayName }
             .sheet(isPresented: $showScanner) { QRCodeScannerSheet { scanned in showScanner = false; importRaw(scanned) } }
             .confirmationDialog("Bränna din nuvarande identitet?", isPresented: $showBurnConfirm, titleVisibility: .visible) {

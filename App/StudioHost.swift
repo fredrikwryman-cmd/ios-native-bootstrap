@@ -358,6 +358,10 @@ final class StudioBridge: ObservableObject {
         switch action {
         case "openIdentity": showIdentitySheet = true
         case "getIdentity": pushIdentityState()
+        // The BURN button in the chat header only reports the press. The countdown, the ring and the
+        // haptics are the same native ones the four tabs use, so there is one timer and one rule.
+        case "burnDown": BurnController.shared.beginHold()
+        case "burnUp": BurnController.shared.endHold()
         default: break
         }
     }
@@ -485,29 +489,69 @@ struct StudioReaderRoute: Identifiable {
 }
 
 struct StudioRoot: View {
-    enum Tab: Hashable { case chats, notes, identity }
+    enum Tab: Hashable { case chats, notes, identity, settings }
     @State private var selectedTab: Tab = .chats
     @StateObject private var bridge = StudioBridge()
+    @StateObject private var dropInbox = DropInboxModel()
     @ObservedObject private var store = ContactStore.shared
+    @ObservedObject private var lock = StealthLock.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var blocked = UIScreen.main.isCaptured
+    @State private var installedSecurityHandlers = false
+
     var body: some View {
         ZStack {
-            TabView(selection: $selectedTab) {
-                ChatsTabView(bridge: bridge, store: store).tabItem { Label("Chattar", systemImage: "bubble.left.and.bubble.right") }.tag(Tab.chats)
-                NotesTabView().tabItem { Label("Anteckningar", systemImage: "lock.doc") }.tag(Tab.notes)
-                IdentitySheetView(identity: .shared, store: store, embedded: true).tabItem { Label("Identitet", systemImage: "person.badge.key") }.tag(Tab.identity)
+            if lock.onboardingCompleted {
+                tabs
+            } else {
+                OnboardingView()
             }
-            .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in blocked = UIScreen.main.isCaptured; bridge.captureBlocked = blocked; if blocked { bridge.purgeAllAudio() } }
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in bridge.purgeAllAudio() }
-            .onChange(of: scenePhase) { _, phase in
-                if phase != .active { bridge.purgeAllAudio(); bridge.suspendTorTransport() } else { bridge.startTorTransport() }
-            }
-            .task { bridge.startTorTransport() }
             if blocked { Color.black.ignoresSafeArea(); Text("Skärminspelning blockerad").foregroundColor(.white).font(.headline) }
+            // The cover goes above everything the app draws, including the capture block, and is the
+            // only thing on screen while the lock is closed.
+            if lock.isLocked { StealthLockScreen().transition(.opacity) }
+            BurnCountdownOverlay()
         }
+        .onAppear { installSecurityHandlers() }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in blocked = UIScreen.main.isCaptured; bridge.captureBlocked = blocked; if blocked { bridge.purgeAllAudio() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in bridge.purgeAllAudio() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { bridge.purgeAllAudio(); bridge.suspendTorTransport() } else if !lock.isLocked { bridge.startTorTransport() }
+        }
+        .task { if !lock.isLocked && lock.onboardingCompleted { bridge.startTorTransport() } }
         .sheet(isPresented: $bridge.showIdentitySheet, onDismiss: { bridge.pushIdentityState() }) { IdentitySheetView(identity: .shared, store: store) }
         .sheet(item: $bridge.reader, onDismiss: { bridge.readerDismissed() }) { route in NativeNoteReader(url: route.url) { outcome in bridge.outcome(route.id, generation: route.generation, outcome) } }
+    }
+
+    private var tabs: some View {
+        TabView(selection: $selectedTab) {
+            ChatsTabView(bridge: bridge, store: store).tabItem { Label("Chattar", systemImage: "bubble.left.and.bubble.right") }.tag(Tab.chats)
+            NotesTabView(inbox: dropInbox).tabItem { Label("Anteckningar", systemImage: "lock.doc") }.tag(Tab.notes)
+            IdentitySheetView(identity: .shared, store: store, embedded: true).tabItem { Label("Identitet", systemImage: "person.badge.key") }.tag(Tab.identity)
+            SettingsView(bridge: bridge).tabItem { Label("Inställningar", systemImage: "gearshape") }.tag(Tab.settings)
+        }
+    }
+
+    /// Registered once per launch. The lock and the burn own what happens; the root only says which
+    /// parts of the app have something to empty.
+    private func installSecurityHandlers() {
+        guard !installedSecurityHandlers else { return }
+        installedSecurityHandlers = true
+        lock.onLock {
+            bridge.purgeAllAudio()
+            bridge.suspendTorTransport()
+            dropInbox.purge()
+        }
+        lock.onBurn {
+            bridge.purgeAllAudio()
+            dropInbox.purge()
+            ContactStore.shared.wipeAll()
+            KeychainRatchetStorage.shared.wipeAll()
+            IdentityManager.shared.burnIdentity()
+            ProfileStore.shared.wipe()
+            TorTransportManager.shared.burnIdentity()
+            bridge.pushIdentityState()
+        }
     }
 }
 private struct StudioWebView: UIViewRepresentable {
@@ -586,20 +630,30 @@ struct ChatsTabView: View {
                 } else {
                     List {
                         ForEach(store.contacts) { contact in
-                            Button { store.selectedContactID = contact.id; bridge.pushIdentityState(); activeChatContact = contact; showChat = true } label: {
-                                HStack(spacing: 12) {
-                                    Circle().fill(Color.green.opacity(0.18)).frame(width: 40, height: 40).overlay(Text(String(contact.name.prefix(1)).uppercased()).font(.headline).foregroundStyle(.green))
-                                    VStack(alignment: .leading, spacing: 3) { Text(contact.name).font(.headline).foregroundStyle(.primary); Text(contact.verified ? "Verifierad kontakt · E2EE" : "Overifierad · E2EE").font(.caption).foregroundStyle(contact.verified ? .green : .secondary) }
-                                    Spacer()
-                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                                }.padding(.vertical, 4)
-                            }
+                            HStack(spacing: 12) {
+                                Button { store.selectedContactID = contact.id; bridge.pushIdentityState(); activeChatContact = contact; showChat = true } label: {
+                                    HStack(spacing: 12) {
+                                        AvatarView(avatar: .builtIn(BuiltInAvatars.index(forID: contact.id)), initial: contact.name, side: 40)
+                                        VStack(alignment: .leading, spacing: 3) { Text(contact.name).font(.headline).foregroundStyle(.primary); Text(contact.verified ? "Verifierad kontakt · E2EE" : "Overifierad · E2EE").font(.caption).foregroundStyle(contact.verified ? .green : .secondary) }
+                                        Spacer()
+                                    }.contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                NavigationLink { ContactCardView(contactID: contact.id) } label: {
+                                    Image(systemName: "info.circle").font(.body).foregroundStyle(.green)
+                                }
+                                .frame(width: 44, height: 44)
+                                .accessibilityLabel("Kontaktkort för \(contact.name)")
+                            }.padding(.vertical, 4)
                         }.onDelete { offsets in let ids = offsets.map { store.contacts[$0].id }; if let cur = activeChatContact?.id, ids.contains(cur) { showChat = false; activeChatContact = nil }; ids.forEach { store.removeContact(id: $0) } }
                     }
                 }
             }
             .navigationTitle("Chattar").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { bridge.showIdentitySheet = true } label: { Label("Lägg till kontakt", systemImage: "plus") } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { BurnButton() }
+                ToolbarItem(placement: .topBarTrailing) { Button { bridge.showIdentitySheet = true } label: { Label("Lägg till kontakt", systemImage: "plus") } }
+            }
             .navigationDestination(isPresented: $showChat) { if let contact = activeChatContact { StudioChatScreen(bridge: bridge, contact: contact, onClose: { showChat = false }) } }
         }
     }
@@ -610,6 +664,8 @@ struct StudioChatScreen: View {
     let contact: TrustedContact
     var onClose: (() -> Void)? = nil
     var body: some View {
-        StudioWebView(bridge: bridge).background(Color(uiColor: .systemBackground)).navigationTitle(contact.name).navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar).onAppear { bridge.onCloseChat = onClose; bridge.setChatActive(true); ContactStore.shared.selectedContactID = contact.id; bridge.pushIdentityState() }.onDisappear { bridge.setChatActive(false); bridge.purgeAllAudio() }
+        // Del A punkt 1: the chat draws its own compact header, so SwiftUI's bar is hidden entirely.
+        // With the bar gone, the back button and the contact name live in the web header instead.
+        StudioWebView(bridge: bridge).background(Color(uiColor: .systemBackground)).toolbar(.hidden, for: .navigationBar).toolbar(.hidden, for: .tabBar).onAppear { bridge.onCloseChat = onClose; bridge.setChatActive(true); ContactStore.shared.selectedContactID = contact.id; bridge.pushIdentityState() }.onDisappear { bridge.setChatActive(false); bridge.purgeAllAudio() }
     }
 }

@@ -369,7 +369,22 @@ body>.toolbar,.hint,.stage::before{display:none!important}
 .screen{overflow:hidden!important}
 .app{width:100%;height:100%}
 /* The actual device draws its status bar and home indicator. */
-.composer{bottom:14px!important}
+
+/* Del A punkt 4: one compact row, every control the same 36 x 36 target, header about 52 pt tall. */
+.header{padding:8px 10px!important;gap:6px!important}
+.header .icon-btn{width:36px!important;height:36px!important;border-radius:18px!important}
+.header .icon-btn svg{width:21px!important;height:21px!important}
+.header .back{height:36px!important}
+.header .back svg{width:23px!important;height:23px!important}
+.header .avatar{width:36px!important;height:36px!important;font-size:15px!important}
+.header .contact{gap:2px!important}
+.burn{color:#E5484D!important}
+.burn.arming{background:rgba(229,72,77,.18)!important;transform:scale(.9)}
+
+/* Del A punkt 3: the composer sits on the bottom edge, with only the home-indicator inset below it,
+   instead of the demo's fixed 22 px strip. */
+.composer{bottom:0!important;left:12px!important;right:12px!important;
+  margin-bottom:calc(env(safe-area-inset-bottom, 0px) + 6px)!important}
 .sheet{top:0!important}
 </style>
 </head>
@@ -415,9 +430,9 @@ body>.toolbar,.hint,.stage::before{display:none!important}
                 <button class="contact" id="contactBtn" aria-label="Öppna identitet och kontakter">
                   <span class="avatar" id="contactAvatar" aria-hidden="true">A</span>
                   <span class="c-name"><span id="contactName">Alex</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></span>
-                  <span class="e2ee"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg><span id="contactEncryption">Lokal chattdemo · ej E2EE</span></span>
                 </button>
                 <button class="icon-btn" id="callBtn" aria-label="Krypterat samtal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.5l6-3.5v10l-6-3.5"/></svg></button>
+                <button class="icon-btn burn" id="burnBtn" aria-label="BURN. Tryck kort för att låsa appen. Håll inne fem sekunder för att radera allt."><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2s1.2 3.1-.7 5.3c-1.6 1.9-3.6 2.8-3.6 5.7a4.3 4.3 0 0 0 8.6 0c0-1.2-.4-2-.4-2s1.6.6 2.3 2.4A6.6 6.6 0 0 1 12 22a6.7 6.7 0 0 1-6.7-6.7C5.3 9.9 12 8.6 12 2z"/></svg></button>
               </header>
 
               <div class="chat" id="chat" aria-live="polite"></div>
@@ -678,7 +693,9 @@ function setMode(m) {
 $('#noteBtn').addEventListener('click', () => setMode(mode === 'note' ? 'text' : 'note'));
 const syncChatInset = () => {
   const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
-  chat.style.paddingBottom = composer.offsetHeight + 22 + 6 + 14 + 'px';
+  // Del A punkt 3: composer height plus a small gap. The 22 px strip for the drawn home indicator
+  // is gone, because in the app the device draws its own.
+  chat.style.paddingBottom = composer.offsetHeight + 14 + 'px';
   if (atBottom) chat.scrollTop = chat.scrollHeight;
 };
 new ResizeObserver(syncChatInset).observe(composer);
@@ -1088,12 +1105,32 @@ window.rabbitNativeIdentityEvent = data => {
   const name = data.activeContactName || ('Ditt ID: ' + (data.myName || ''));
   $('#contactName').textContent = name;
   $('#contactAvatar').textContent = (data.activeContactName || data.myName || '?').trim().charAt(0).toUpperCase();
-  $('#contactEncryption').textContent = data.activeContactName
-    ? (data.activeContactVerified ? 'Identitet verifierad · E2EE · Rabbit Relay' : 'Identitet ej verifierad · E2EE · Rabbit Relay')
-    : 'Din enhetsidentitet · E2EE · Rabbit Relay';
 };
 window.webkit?.messageHandlers?.rabbitIdentity?.postMessage({ action: 'getIdentity' });
 $('#callBtn').addEventListener('click', () => { triggerRelaySync(); toast('Synkar E2EE-postbox…', I.shield); });
+
+/* BURN. The button only reports the press; the countdown, the ring and the haptics are native, so
+   the chat and the four tabs share one implementation and one timer. */
+const burnBtn = $('#burnBtn');
+let burnHeld = false;
+const burnSend = action => window.webkit?.messageHandlers?.rabbitIdentity?.postMessage({ action });
+const burnDown = e => {
+  if (burnHeld) return;
+  e.preventDefault();
+  burnHeld = true;
+  burnBtn.classList.add('arming');
+  burnSend('burnDown');
+};
+const burnUp = () => {
+  if (!burnHeld) return;
+  burnHeld = false;
+  burnBtn.classList.remove('arming');
+  burnSend('burnUp');
+};
+burnBtn.addEventListener('pointerdown', burnDown);
+burnBtn.addEventListener('pointerup', burnUp);
+burnBtn.addEventListener('pointercancel', burnUp);
+burnBtn.addEventListener('pointerleave', burnUp);
 
 /* ---------- Seed ---------- */
 function seed() {
