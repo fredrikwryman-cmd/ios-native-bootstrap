@@ -14,6 +14,6 @@
 <key>BuildXcode</key><string>$(BUILD_XCODE)</string>
 <key>NSMicrophoneUsageDescription</key><string>Mikrofonen används för att spela in röstskyddade meddelanden med lokal röstmodifiering.</string>
 <key>UILaunchScreen</key><dict/>
-<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/><key>ITSAppUsesNonExemptEncryption</key><false/></dict>
+<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 <key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>
