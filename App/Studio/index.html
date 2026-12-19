@@ -165,7 +165,7 @@ body[data-theme="dark"] .phone{background:linear-gradient(140deg,#5B5955 0%,#2E2
 @keyframes shred{to{opacity:0;transform:scale(.9);filter:blur(6px)}}
 
 /* Voice bubble */
-.voice{display:flex;align-items:center;gap:10px;background:var(--emerald);color:#fff;padding:8px 14px 8px 8px;border-radius:20px;border-bottom-right-radius:6px;width:240px}
+.voice{display:flex;align-items:center;gap:10px;background:var(--emerald);color:#fff;padding:8px 14px 8px 8px;border-radius:20px;border-bottom-right-radius:6px;width:240px}.in .voice{background:var(--in);color:var(--in-fg);border-bottom-left-radius:6px;border-bottom-right-radius:20px}.in .v-play{background:rgba(15,163,110,.16);color:var(--emerald)}.in .v-bars i{background:rgba(15,163,110,.35)}.in .v-bars i.on{background:var(--emerald)}
 .v-play{width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.22);display:grid;place-items:center;flex:none;transition:transform .3s var(--spring)}
 .v-play:active{transform:scale(.88)}
 .v-play svg{width:15px;height:15px}
@@ -264,12 +264,12 @@ body[data-theme="dark"] .phone{background:linear-gradient(140deg,#5B5955 0%,#2E2
 .home i{width:136px;height:5px;border-radius:3px;background:var(--fg);opacity:.9}
 
 /* Voice shield backdrop & panel (Rabbit Hardware Card DNA) */
-.vs-backdrop{position:fixed;inset:0;background:rgba(4,14,10,.66);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);z-index:190;display:none}
+.vs-backdrop{position:fixed;inset:0;background:rgba(3,10,7,.88);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);z-index:205;display:none}
 .vs-backdrop.show{display:block}
-.vs{display:none;position:absolute;left:10px;right:10px;bottom:calc(100% + 10px);border-radius:22px;padding:14px 16px;background:var(--note);color:#F3FBF7;box-shadow:0 22px 44px -12px rgba(0,0,0,.62),0 0 0 1px rgba(19,185,125,.28);z-index:200;overflow:hidden}
+.vs{display:none;position:absolute;left:10px;right:10px;bottom:calc(100% + 10px);border-radius:22px;padding:14px 16px;background:#071A12;color:#F3FBF7;box-shadow:0 22px 44px -12px rgba(0,0,0,.72),0 0 0 1px rgba(19,185,125,.35);z-index:210;overflow:hidden}
 .vs::before{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(-45deg,rgba(19,185,125,.055) 0 6px,transparent 6px 14px);mask-image:linear-gradient(90deg,#000 0%,transparent 16%,transparent 84%,#000 100%);-webkit-mask-image:linear-gradient(90deg,#000 0%,transparent 16%,transparent 84%,#000 100%)}
 .vs.show{display:block}
-.vs[data-s="review"],.vs[data-s="shredded"]{position:fixed;left:16px;right:16px;bottom:auto;top:50%;transform:translateY(-50%);max-width:360px;margin:0 auto;padding:20px 18px;border-radius:26px;box-shadow:0 30px 60px -12px rgba(0,0,0,.8),0 0 0 1px rgba(19,185,125,.38)}
+.vs[data-s="review"],.vs[data-s="shredded"]{position:fixed;left:16px;right:16px;bottom:auto;top:50%;transform:translateY(-50%);max-width:360px;margin:0 auto;padding:20px 18px;border-radius:26px;background:#071A12 !important;opacity:1 !important;z-index:210;box-shadow:0 30px 60px -12px rgba(0,0,0,.85),0 0 0 1px rgba(19,185,125,.42)}
 .vs-top{position:relative;display:flex;justify-content:space-between;align-items:center;gap:10px}
 .vs-title{display:flex;align-items:center;gap:9px;font-weight:700;font-size:15px;color:#FFFFFF;letter-spacing:-.01em}
 .vs-badge{width:30px;height:30px;border-radius:9px;background:rgba(19,185,125,.16);border:1px solid rgba(19,185,125,.32);display:grid;place-items:center;color:var(--emerald-2);flex-shrink:0}
@@ -1084,7 +1084,7 @@ window.rabbitNativeIdentityEvent = data => {
     : 'Din enhetsidentitet · E2EE · Rabbit Relay';
 };
 window.webkit?.messageHandlers?.rabbitIdentity?.postMessage({ action: 'getIdentity' });
-$('#callBtn').addEventListener('click', () => triggerRelaySync(); toast('Synkar E2EE-postbox…', I.shield));
+$('#callBtn').addEventListener('click', () => { triggerRelaySync(); toast('Synkar E2EE-postbox…', I.shield); });
 
 /* ---------- Seed ---------- */
 function seed() {
