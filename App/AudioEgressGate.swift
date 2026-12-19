@@ -64,7 +64,10 @@ final class AudioEgressGate {
         clearLocked()
     }
     private func clearLocked() {
-        for i in queue.indices { for j in queue[i].samples.indices { queue[i].samples[j] = 0 } }
+        for var frame in queue {
+            var s = frame.samples
+            for i in s.indices { s[i] = 0 }
+        }
         queue.removeAll(keepingCapacity: false)
         active = nil; profile = nil; key = nil; lastSequence = 0
     }
