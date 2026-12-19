@@ -194,11 +194,25 @@ struct StealthLockTests {
 
         // The duress gesture also opens, so it has to rebuild too, on top of having burned everything.
         cycleLock.enroll(unlock: topRow(), duress: leftColumn())
-        cycleLock.lock()
         trail.removeAll()
+        cycleLock.lock()
         precondition(cycleLock.attempt(leftColumn()) == .duress, "FAIL: duress")
         precondition(trail == ["wipeDOM", "purgeAudio", "reload"],
                      "FAIL: the duress gesture must leave the app looking like a normal unlock: \(trail)")
+
+        // A burn from the button, with the app open, has nothing to put back: the chat was never
+        // wiped and the circuit was never taken down, so no unlock handler may fire.
+        let buttonStore = InMemoryStealthStore()
+        let buttonLock = StealthLock(store: buttonStore)
+        var buttonTrail: [String] = []
+        buttonLock.onLock { buttonTrail.append("lock") }
+        buttonLock.onUnlock { buttonTrail.append("unlock") }
+        buttonLock.onBurn { buttonTrail.append("burn") }
+        buttonLock.enroll(unlock: topRow(), duress: nil)
+        buttonLock.completeOnboarding()
+        buttonLock.burn()
+        precondition(buttonTrail == ["burn"],
+                     "FAIL: a burn on an open app must only burn, got \(buttonTrail)")
 
         // ---------- burn-after-reading ----------
 

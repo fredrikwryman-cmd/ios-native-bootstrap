@@ -359,6 +359,12 @@ final class StealthLock: ObservableObject {
     /// Everything this object owns goes first, so a crash halfway through still leaves no gesture and
     /// no onboarding flag behind. Then the registered handlers run.
     func burn() {
+        // A burn always opens the app: it has just destroyed the gesture, and a sealed app with no
+        // gesture could never be opened again. That means a burn from behind the lock, which is what
+        // the duress gesture is, also has to run the unlock handlers. Otherwise the Tor circuit the
+        // lock took down would stay down and the chat would never be rebuilt, and the duress gesture
+        // has to leave the app looking exactly like a normal unlock.
+        let wasLocked = isLocked
         store.remove(Account.enrollment)
         store.remove(Account.onboarded)
         store.remove(Account.locked)
@@ -367,5 +373,6 @@ final class StealthLock: ObservableObject {
         isLocked = false
         failedAttempts = 0
         burnHandlers.forEach { $0() }
+        if wasLocked { unlockHandlers.forEach { $0() } }
     }
 }
