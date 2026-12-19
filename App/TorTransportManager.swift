@@ -44,6 +44,19 @@ enum TorConnectionState: Equatable {
     var isConnected: Bool { if case .connected = self { return true }; return false }
 }
 
+/// Reads Tor's bootstrap percentage out of a control-port answer of the form
+/// "NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=...". Kept outside the engine's conditional
+/// compilation so it can be tested without the Tor package present.
+enum TorBootstrapPhase {
+    static func progress(_ line: String?) -> Int? {
+        guard let line else { return nil }
+        for field in line.split(separator: " ") where field.hasPrefix("PROGRESS=") {
+            return Int(field.dropFirst("PROGRESS=".count))
+        }
+        return nil
+    }
+}
+
 /// The circuit provider. One implementation wraps a real Tor client; the tests use a fake one.
 ///
 /// An implementation must: report every state change through `onStateChange`, including bootstrap
@@ -53,6 +66,10 @@ protocol TorEngine: AnyObject {
     var onStateChange: ((TorConnectionState) -> Void)? { get set }
     /// The loopback port the engine's SOCKS5 listener is on. Nil until it is listening.
     var socksPort: UInt16? { get }
+    /// True when the engine can be torn down and started again in the same process. Tor's own entry
+    /// point runs its main loop until the process exits, so the embedded engine answers false and the
+    /// transport then keeps the working directory alive instead of deleting it under a running tor.
+    var canRestartInProcess: Bool { get }
     func start(stateDirectory: URL)
     func stop()
     /// Drop the current circuit and build a new one. Used when the identity is burned.
@@ -64,6 +81,7 @@ protocol TorEngine: AnyObject {
 final class UnavailableTorEngine: TorEngine {
     var onStateChange: ((TorConnectionState) -> Void)?
     private(set) var socksPort: UInt16?
+    let canRestartInProcess = true
     static let reason = "Ingen Tor-motor är inbyggd i det här bygget. Trafiken är blockerad."
 
     func start(stateDirectory: URL) { onStateChange?(.error(Self.reason)) }
@@ -77,7 +95,17 @@ final class TorTransportManager: ObservableObject, RelayTransport {
     /// The relay's onion service. Overridable so a build can be pointed somewhere else without a
     /// code change, but there is no plain-HTTPS fallback: the override has to be another onion.
     static let defaultOnionURL = URL(string: "http://imckedpxfo2ydt3yxghnb5xqn6obrugzw7y5i6kwk63szh5v6nafq2ad.onion")!
-    static let shared = TorTransportManager()
+    static let shared = TorTransportManager(engine: TorTransportManager.productionEngine())
+
+    /// The engine the app ships with. A build without the Tor package falls back to the unavailable
+    /// engine, which blocks everything, rather than to anything that would leave traffic unprotected.
+    static func productionEngine() -> TorEngine {
+        #if canImport(CTor) && canImport(TorCore)
+        return EmbeddedTorEngine()
+        #else
+        return UnavailableTorEngine()
+        #endif
+    }
 
     let baseURL: URL
     @Published private(set) var state: TorConnectionState = .disconnected
@@ -106,21 +134,30 @@ final class TorTransportManager: ObservableObject, RelayTransport {
     }
 
     private func startFresh() {
-        tearDown(reportingState: nil)
-        let directory = fileManager.temporaryDirectory.appendingPathComponent("tor-\(UUID().uuidString)", isDirectory: true)
-        do {
-            try fileManager.createDirectory(at: directory, withIntermediateDirectories: false, attributes: nil)
-        } catch {
-            apply(.error("Tor kunde inte skapa sin arbetskatalog."))
-            return
+        // An engine that cannot be restarted is still running in its directory, so the directory stays
+        // and the same one is handed back. Deleting it under a live tor would break the circuit.
+        let keepDirectory = !engine.canRestartInProcess && stateDirectory != nil
+        tearDown(reportingState: nil, keepingDirectory: keepDirectory)
+        let directory: URL
+        if keepDirectory, let existing = stateDirectory {
+            directory = existing
+        } else {
+            let fresh = fileManager.temporaryDirectory.appendingPathComponent("tor-\(UUID().uuidString)", isDirectory: true)
+            do {
+                try fileManager.createDirectory(at: fresh, withIntermediateDirectories: false, attributes: nil)
+            } catch {
+                apply(.error("Tor kunde inte skapa sin arbetskatalog."))
+                return
+            }
+            stateDirectory = fresh
+            directory = fresh
         }
-        stateDirectory = directory
         apply(.bootstrapping(progress: 0))
         engine.start(stateDirectory: directory)
     }
 
     /// Stop the circuit, drop the session and delete everything the engine wrote.
-    func stop() { tearDown(reportingState: .disconnected) }
+    func stop() { tearDown(reportingState: .disconnected, keepingDirectory: !engine.canRestartInProcess) }
 
     /// The app is no longer in front. Krav 4: the circuit goes down and the temporary keys go with it.
     func enterBackground() { stop() }
@@ -132,11 +169,11 @@ final class TorTransportManager: ObservableObject, RelayTransport {
         startFresh()
     }
 
-    private func tearDown(reportingState next: TorConnectionState?) {
+    private func tearDown(reportingState next: TorConnectionState?, keepingDirectory keep: Bool = false) {
         liveSession?.invalidateAndCancel()
         liveSession = nil
         engine.stop()
-        if let directory = stateDirectory {
+        if !keep, let directory = stateDirectory {
             try? fileManager.removeItem(at: directory)
             stateDirectory = nil
         }
@@ -205,3 +242,240 @@ final class TorTransportManager: ObservableObject, RelayTransport {
     /// Whether a session is being held. A test uses it to prove the session dies with the circuit.
     var holdsSession: Bool { liveSession != nil }
 }
+
+// ===================== ETAPP 12b: den inbyggda Tor-motorn =====================
+//
+// En hård begränsning formar allt här. Tor:s ingång, tor_run_main, kör tor:s huvudloop och återvänder
+// aldrig, och iCepas TORThread hävdar i en assertion att det bara får finnas en per process. Tor går
+// därför inte att stänga av och starta om inne i en körande app.
+//
+// Det en nedrivning kan göra är att ta tor av nätet (DisableNetwork 1), kasta kretsarna (SIGNAL NEWNYM)
+// och dra tillbaka SOCKS-porten. Det är precis vad transporten behöver för att vägra trafik: utan port
+// finns ingen session, och utan session går ingenting ut. Arbetskatalogen kan däremot inte raderas
+// medan tor äger den. Den får ett slumpat namn en gång per appstart, och rester från tidigare starter
+// sopas bort vid första starten, så ingenting följer med mellan körningar.
+#if canImport(CTor) && canImport(TorCore)
+import CTor
+import TorCore
+
+final class EmbeddedTorEngine: TorEngine {
+    var onStateChange: ((TorConnectionState) -> Void)?
+    private(set) var socksPort: UInt16?
+    // Se kommentaren ovan: tor_run_main återvänder aldrig.
+    let canRestartInProcess = false
+
+    private let queue = DispatchQueue(label: "se.rabbitnotes.ios.tor.engine")
+    private let fileManager: FileManager
+    private var thread: TorThread?
+    private var controller: TorController?
+    private var configuration: TorConfiguration?
+    private var statusToken: Any?
+    private var waiter: DispatchWorkItem?
+    private var askedForPort = false
+
+    /// Hur länge vi väntar på att tor ska skriva sin kontrollportsfil: 90 försök à 0,5 s.
+    private static let controlPortAttempts = 90
+
+    init(fileManager: FileManager = .default) {
+        self.fileManager = fileManager
+    }
+
+    // MARK: TorEngine
+
+    func start(stateDirectory: URL) {
+        queue.async { [weak self] in self?.beginStart(stateDirectory) }
+    }
+
+    func stop() {
+        queue.async { [weak self] in self?.suspend() }
+    }
+
+    func requestNewCircuit() {
+        queue.async { [weak self] in
+            guard let controller = self?.controller, controller.isConnected else { return }
+            controller.resetConnection { _ in }
+        }
+    }
+
+    // MARK: start
+
+    private func beginStart(_ stateDirectory: URL) {
+        if thread != nil {
+            // Tor kör redan i processen. Koppla tillbaka den till nätet i stället för att försöka
+            // starta en andra instans, vilket TORThread förbjuder.
+            resume()
+            return
+        }
+        sweepLeftovers(keeping: stateDirectory)
+
+        let config = TorConfiguration()
+        config.dataDirectory = stateDirectory
+        config.cookieAuthentication = true
+        config.autoControlPort = true
+        config.ignoreMissingTorrc = true
+        config.avoidDiskWrites = true
+        config.clientOnly = true
+        // socksPort-egenskapen skriver bara ut ett fast portnummer. "auto" måste gå via options.
+        config.options.setObject("auto", forKey: "SocksPort" as NSString)
+        // Ingen lokal DNS-port: namnuppslagning sker hos proxyn, aldrig på enheten.
+        config.options.setObject("0", forKey: "DNSPort" as NSString)
+        // Avvisa SOCKS-anrop som bär en IP i stället för ett namn. Vi talar bara med en onion-adress,
+        // så ett IP-baserat anrop vore ett tecken på att uppslagningen skett lokalt.
+        config.options.setObject("1", forKey: "SafeSocks" as NSString)
+        config.options.setObject("1", forKey: "SafeLogging" as NSString)
+        configuration = config
+
+        let torThread = TorThread(configuration: config)
+        thread = torThread
+        torThread.start()
+        report(.bootstrapping(progress: 0))
+        awaitControlPort(config, attemptsLeft: Self.controlPortAttempts)
+    }
+
+    /// Tor skriver kontrollportsfilen och autentiseringskakan en kort stund efter starten.
+    private func awaitControlPort(_ config: TorConfiguration, attemptsLeft: Int) {
+        guard attemptsLeft > 0 else {
+            report(.error("Tor svarade inte på kontrollporten."))
+            return
+        }
+        if let file = config.controlPortFile,
+           let cookie = config.cookie, !cookie.isEmpty,
+           let raw = try? String(contentsOf: file, encoding: .utf8), raw.contains(":") {
+            attach(controlPortFile: file, cookie: cookie)
+            return
+        }
+        let next = DispatchWorkItem { [weak self] in
+            self?.awaitControlPort(config, attemptsLeft: attemptsLeft - 1)
+        }
+        waiter = next
+        queue.asyncAfter(deadline: .now() + 0.5, execute: next)
+    }
+
+    private func attach(controlPortFile file: URL, cookie: Data) {
+        let controller = TorController(controlPortFile: file)
+        do {
+            try controller.connect()
+        } catch {
+            report(.error("Tor-kontrollporten gick inte att ansluta."))
+            return
+        }
+        self.controller = controller
+        controller.authenticate(with: cookie) { [weak self] success, _ in
+            guard let self else { return }
+            self.queue.async {
+                guard success else {
+                    self.report(.error("Tor-kontrollporten nekade autentiseringen."))
+                    return
+                }
+                self.observeBootstrap(controller)
+            }
+        }
+    }
+
+    private func observeBootstrap(_ controller: TorController) {
+        statusToken = controller.addObserver(forStatusEvents: { [weak self] _, _, action, arguments in
+            guard action == "BOOTSTRAP", let raw = arguments?["PROGRESS"], let progress = Int(raw) else { return false }
+            self?.queue.async { self?.handle(progress: progress, controller: controller) }
+            return false
+        })
+        controller.listenForEvents(["STATUS_CLIENT"]) { _, _ in }
+        refreshPhase(controller)
+    }
+
+    /// Tor kan redan ha passerat de händelser vi just prenumererade på. Det gäller varje återupptagning.
+    private func refreshPhase(_ controller: TorController) {
+        controller.getInfo(forKeys: ["status/bootstrap-phase"]) { [weak self] values in
+            guard let progress = TorBootstrapPhase.progress(values.first) else { return }
+            self?.queue.async { self?.handle(progress: progress, controller: controller) }
+        }
+    }
+
+    private func handle(progress: Int, controller: TorController) {
+        guard progress >= 100 else {
+            report(.bootstrapping(progress: max(0, min(99, progress))))
+            return
+        }
+        // Porten hämtas en gång per färdig bootstrap, inte en gång per händelse.
+        guard !askedForPort else { return }
+        askedForPort = true
+        controller.getSocks5Address { [weak self] host, port, error in
+            guard let self else { return }
+            self.queue.async { self.adopt(host: host, port: port, error: error) }
+        }
+    }
+
+    private func adopt(host: String?, port: NSNumber?, error: Error?) {
+        guard error == nil, let number = port?.intValue, number > 0, number <= 65535 else {
+            askedForPort = false
+            report(.error("Tor startade men lämnade ingen SOCKS5-port."))
+            return
+        }
+        // Porten måste ligga på loopback. Allt annat betyder att proxyn inte är den vi startade.
+        let reported = host ?? ""
+        guard reported == "localhost" || reported == "127.0.0.1" || reported == "::1" else {
+            askedForPort = false
+            report(.error("Tor rapporterade en SOCKS5-adress utanför loopback."))
+            return
+        }
+        // Porten publiceras först här, vid 100 % bootstrap, och alltid före .connected: transporten
+        // läser den direkt efter att ha sett tillståndet.
+        DispatchQueue.main.async { [weak self] in
+            self?.socksPort = UInt16(number)
+            self?.onStateChange?(.connected)
+        }
+    }
+
+    // MARK: teardown and resume
+
+    private func suspend() {
+        waiter?.cancel()
+        waiter = nil
+        askedForPort = false
+        // Porten dras tillbaka först. Transporten vägrar trafik i samma ögonblick, oavsett om
+        // kommandona nedan hinner fram.
+        report(.disconnected)
+        guard let controller, controller.isConnected else { return }
+        controller.setConf(forKey: "DisableNetwork", withValue: "1") { _, _ in }
+        controller.resetConnection { _ in }
+    }
+
+    private func resume() {
+        guard let controller, controller.isConnected else {
+            report(.error("Tor-kontrollporten är inte ansluten."))
+            return
+        }
+        askedForPort = false
+        report(.bootstrapping(progress: 0))
+        controller.setConf(forKey: "DisableNetwork", withValue: "0") { [weak self] success, _ in
+            guard let self else { return }
+            self.queue.async {
+                guard success else {
+                    self.report(.error("Tor kunde inte kopplas tillbaka till nätverket."))
+                    return
+                }
+                controller.resetConnection { _ in }
+                self.refreshPhase(controller)
+            }
+        }
+    }
+
+    // MARK: helpers
+
+    /// Allt som tor skrev under en tidigare appstart tas bort vid den första starten i den här.
+    private func sweepLeftovers(keeping current: URL) {
+        let root = fileManager.temporaryDirectory
+        guard let entries = try? fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
+        for entry in entries where entry.lastPathComponent.hasPrefix("tor-") && entry.lastPathComponent != current.lastPathComponent {
+            try? fileManager.removeItem(at: entry)
+        }
+    }
+
+    /// Varje tillståndsbesked går till huvudtråden, och en förlorad krets drar alltid med sig porten.
+    private func report(_ state: TorConnectionState) {
+        DispatchQueue.main.async { [weak self] in
+            if !state.isConnected { self?.socksPort = nil }
+            self?.onStateChange?(state)
+        }
+    }
+}
+#endif

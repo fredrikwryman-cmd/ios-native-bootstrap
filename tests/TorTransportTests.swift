@@ -11,6 +11,9 @@ struct TorTransportTests {
     final class FakeTorEngine: TorEngine {
         var onStateChange: ((TorConnectionState) -> Void)?
         var socksPort: UInt16?
+        /// Matches a restartable engine by default; set false to stand in for the embedded one, which
+        /// cannot be stopped and started again because tor's main loop never returns.
+        var canRestartInProcess = true
         private(set) var startCount = 0
         private(set) var stopCount = 0
         private(set) var newCircuitCount = 0
@@ -177,8 +180,55 @@ struct TorTransportTests {
         precondition(TorConnectionState.connected.isConnected, "FAIL: connected is connected")
         precondition(!TorConnectionState.bootstrapping(progress: 99).isConnected, "FAIL: 99 percent is not connected")
 
+        // ---------- an engine that cannot be restarted in-process ----------
+
+        // The embedded engine is the real case: tor_run_main never returns, so its working directory
+        // has to survive a teardown. Deleting it under a live tor would break the circuit, but the
+        // transport must still refuse every request while the circuit is down.
+        let pinnedEngine = FakeTorEngine()
+        pinnedEngine.canRestartInProcess = false
+        let pinnedTor = TorTransportManager(engine: pinnedEngine)
+        let pinnedClient = RelayClient(transport: pinnedTor)
+        pinnedTor.start()
+        pinnedEngine.finishBootstrap(port: 39051)
+        guard let pinnedDirectory = pinnedTor.currentStateDirectory else { preconditionFailure("FAIL: expected a directory") }
+        precondition(FileManager.default.fileExists(atPath: pinnedDirectory.path), "FAIL: the pinned directory must exist")
+        precondition(pinnedTor.currentSession() != nil, "FAIL: a connected pinned engine must yield a session")
+
+        pinnedTor.enterBackground()
+        precondition(pinnedTor.state == .disconnected, "FAIL: backgrounding must still disconnect")
+        precondition(!pinnedTor.holdsSession, "FAIL: the session must still die on backgrounding")
+        precondition(pinnedTor.currentSession() == nil, "FAIL: no session while the circuit is down")
+        await expectBlocked("send after backgrounding a pinned engine", waiting) { try await pinnedClient.send(envelope, toQueue: queue.queueId) }
+        precondition(pinnedTor.currentStateDirectory == pinnedDirectory, "FAIL: a pinned engine keeps its directory")
+        precondition(FileManager.default.fileExists(atPath: pinnedDirectory.path), "FAIL: the pinned directory must not be deleted under a running tor")
+
+        // Coming back to the foreground reuses the same directory rather than starting a second tor.
+        let startsBeforeResume = pinnedEngine.startCount
+        pinnedTor.start()
+        precondition(pinnedEngine.startCount == startsBeforeResume + 1, "FAIL: resuming must reach the engine")
+        precondition(pinnedTor.currentStateDirectory == pinnedDirectory, "FAIL: resuming must reuse the directory")
+        pinnedEngine.finishBootstrap(port: 39051)
+        precondition(pinnedTor.currentSession() != nil, "FAIL: the session must come back with the circuit")
+
+        // Burning the identity also keeps the directory, but must still rotate the circuit and block.
+        let circuitsBeforeBurn = pinnedEngine.newCircuitCount
+        pinnedTor.burnIdentity()
+        precondition(pinnedEngine.newCircuitCount == circuitsBeforeBurn + 1, "FAIL: burning must rotate the circuit")
+        precondition(pinnedTor.currentStateDirectory == pinnedDirectory, "FAIL: burning keeps the pinned directory")
+        precondition(!pinnedTor.state.isConnected, "FAIL: a burned circuit is not connected")
+        await expectBlocked("send straight after burning a pinned engine", "Väntar på Tor-krets... 10 %") { try await pinnedClient.send(envelope, toQueue: queue.queueId) }
+
+        // ---------- bootstrap-phase parsing ----------
+
+        precondition(TorBootstrapPhase.progress("NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=\"Done\"") == 100, "FAIL: parse a finished phase")
+        precondition(TorBootstrapPhase.progress("NOTICE BOOTSTRAP PROGRESS=5 TAG=conn SUMMARY=\"Connecting\"") == 5, "FAIL: parse an early phase")
+        precondition(TorBootstrapPhase.progress("NOTICE BOOTSTRAP TAG=done") == nil, "FAIL: a phase without progress yields nothing")
+        precondition(TorBootstrapPhase.progress(nil) == nil, "FAIL: no phase yields nothing")
+
         tor.stop()
         brokenTor.stop()
-        print("PASS: fail-closed relay transport, SOCKS5-only session, ephemeral Tor state, teardown on background and identity burn")
+        pinnedTor.stop()
+        print("PASS: fail-closed relay transport, SOCKS5-only session, ephemeral Tor state, teardown on background and identity burn, pinned-directory engine, bootstrap-phase parsing")
     }
 }
