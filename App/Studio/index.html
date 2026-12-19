@@ -548,19 +548,19 @@ function bubble(from, text, animate) { return row(from, `<div class="bubble">${e
 function metaLine(text, icon = '') { const m = document.createElement('div'); m.className = 'meta'; m.innerHTML = icon + esc(text); return m; }
 
 function noteHTML(n) {
-  if (n.state === 'opened') return `<div class="note tomb fade-in"><span class="tomb-ic">${I.fire}</span><div><div class="tomb-title">Öppnad &amp; raderad</div><div class="tomb-sub">${n.from === 'out' ? 'Öppnad av Alex' : 'Du öppnade den'} · ${n.closedAt}<br>Innehållet finns inte längre på någon enhet.</div></div></div>`;
-  if (n.state === 'revoked') return `<div class="note tomb fade-in"><span class="tomb-ic">${I.ban}</span><div><div class="tomb-title">Återkallad</div><div class="tomb-sub">${n.closedAt} · Alex kan inte längre öppna den.</div></div></div>`;
+  if (n.state === 'opened') return `<div class="note tomb fade-in"><span class="tomb-ic">${I.fire}</span><div><div class="tomb-title">Öppnad &amp; raderad</div><div class="tomb-sub">${n.from === 'out' ? 'Öppnad i appen' : 'Du öppnade den'} · ${n.closedAt}<br>Länken är förbrukad.</div></div></div>`;
+  if (n.state === 'revoked') return `<div class="note tomb fade-in"><span class="tomb-ic">${I.ban}</span><div><div class="tomb-title">Återkallad</div><div class="tomb-sub">${n.closedAt} · Återkallelse bekräftad (villkorad).</div></div></div>`;
   if (n.state === 'uncertain') return `<div class="note tomb fade-in" data-native-note="${n.id}"><span class="tomb-ic">${I.info}</span><div><div class="tomb-title">Öppning ej bekräftad</div><div class="tomb-sub">Kan vara förbrukad. <button data-open="${n.id}">Försök manuellt</button></div></div></div>`;
   if (n.state === 'unavailable') return `<div class="note tomb fade-in"><span class="tomb-ic">${I.ban}</span><div><div class="tomb-title">Otillgänglig</div><div class="tomb-sub">Anteckningen kan inte öppnas.</div></div></div>`;
   const widths = n.from === 'in' ? [94, 80, 58] : [88, 70];
   const act = n.from === 'in'
     ? `<button class="btn-open" data-open="${n.id}">${I.unlock}Öppna en gång</button>`
-    : `<span class="pending"><span class="pulse-dot"></span>Väntar på att öppnas</span><button class="btn-revoke" data-revoke="${n.id}">Återkalla</button>`;
+    : `<span class="pending"><span class="pulse-dot"></span>Skapad lokalt</span><button class="btn-revoke" data-revoke="${n.id}">Återkalla</button>`;
   return `<div class="note${n.fresh ? ' fade-in' : ''}" ${n.native ? `data-native-note="${n.id}"` : ''}>
     <div class="note-top">
-      <div class="note-head"><span class="seal">${I.lock}</span><div><div class="note-title">Engångsanteckning</div><div class="note-sub">Förseglad<span class="dot"></span>${n.from === 'in' ? 'från Alex' : 'till Alex'}<span class="dot"></span>${n.sentAt}</div></div></div>
+      <div class="note-head"><span class="seal">${I.lock}</span><div><div class="note-title">Engångsanteckning</div><div class="note-sub">Förseglad<span class="dot"></span>${n.native ? 'lokalt kort' : (n.from === 'in' ? 'från Alex (demo)' : 'till Alex (demo)')}<span class="dot"></span>${n.sentAt}</div></div></div>
       <div class="redact" aria-hidden="true">${widths.map(w => `<i style="width:${w}%"></i>`).join('')}</div>
-      <div class="badges"><span class="badge">${I.timer}${n.ttl}</span>${n.password ? `<span class="badge pw">${I.key}Lösenord</span>` : ''}<span class="badge">${I.shield}E2EE</span></div>
+      <div class="badges"><span class="badge">${I.timer}${n.ttl}</span>${n.password ? `<span class="badge pw">${I.key}Lösenord</span>` : ''}<span class="badge">${I.shield}${n.native ? 'Krypterad' : 'Demo'}</span></div>
     </div>
     <div class="perf"></div>
     <div class="note-act">${act}</div>
