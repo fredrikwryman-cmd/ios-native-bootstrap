@@ -10,6 +10,14 @@ export DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer
 [[ -d "$DEVELOPER_DIR" ]] || { echo 'Pinned Xcode unavailable; stop.'; exit 1; }
 source version.env
 [[ "$MARKETING_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$CURRENT_PROJECT_VERSION" =~ ^[0-9]+$ ]]
+# Monotonic across workflow runs and unique across re-runs of the same run.
+# Reserve 3 decimal digits for attempt; fail closed if that range is exhausted.
+[[ "${GITHUB_RUN_NUMBER:-}" =~ ^[1-9][0-9]*$ ]] || { echo 'Missing valid GITHUB_RUN_NUMBER'; exit 1; }
+[[ "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]*$ ]] || { echo 'Missing valid GITHUB_RUN_ATTEMPT'; exit 1; }
+(( 10#$GITHUB_RUN_ATTEMPT <= 999 )) || { echo 'Run attempt exceeds reserved range'; exit 1; }
+CURRENT_PROJECT_VERSION="$((10#$GITHUB_RUN_NUMBER * 1000 + 10#$GITHUB_RUN_ATTEMPT))"
+(( CURRENT_PROJECT_VERSION > 8 )) || { echo 'Build number must exceed 8'; exit 1; }
+echo "Selected TestFlight CFBundleVersion: $CURRENT_PROJECT_VERSION (run $GITHUB_RUN_NUMBER, attempt $GITHUB_RUN_ATTEMPT)"
 commit=$(git rev-parse HEAD)
 xcode=$(xcodebuild -version | tr '\n' ' ')
 echo "Commit: $commit | Xcode: $xcode | version: $MARKETING_VERSION | build: $CURRENT_PROJECT_VERSION"
@@ -147,4 +155,16 @@ done
 ipa="$work/export/Bootstrap.ipa"
 [[ -f "$ipa" ]]
 shasum -a 256 "$ipa"
-xcrun altool --upload-app -f "$ipa" --type ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+# altool can print ERROR while returning exit code 0; inspect both status and output.
+upload_log="$work/altool-upload.log"
+if ! xcrun altool --upload-app -f "$ipa" --type ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" >"$upload_log" 2>&1; then
+  cat "$upload_log"
+  echo 'TestFlight upload failed (altool nonzero exit)' >&2
+  exit 1
+fi
+cat "$upload_log"
+if grep -Eiq '(^|[[:space:]])ERROR:|Failed to upload package|ENTITY_ERROR\\.|HTTP[[:space:]]+409' "$upload_log"; then
+  echo 'TestFlight upload failed (altool reported an error despite exit 0)' >&2
+  exit 1
+fi
+echo 'altool completed without detected errors.'
