@@ -334,47 +334,26 @@ struct StudioReaderRoute: Identifiable {
 }
 
 struct StudioRoot: View {
-    enum Tab: Hashable { case design, native }
-    @State private var selectedTab: Tab = .design
+    enum Tab: Hashable { case chats, notes, identity }
+    @State private var selectedTab: Tab = .chats
     @StateObject private var bridge = StudioBridge()
+    @ObservedObject private var store = ContactStore.shared
     @State private var blocked = UIScreen.main.isCaptured
-
     var body: some View {
         ZStack {
-        TabView(selection: $selectedTab) {
-            StudioWebView(bridge: bridge)
-                .background(Color(uiColor: .systemBackground))
-                .tabItem { Label("Design", systemImage: "rectangle.on.rectangle") }
-                .tag(Tab.design)
-            PrototypeChat()
-                .tabItem { Label("Native", systemImage: "lock.shield") }
-                .tag(Tab.native)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
-            blocked = UIScreen.main.isCaptured
-            bridge.captureBlocked = blocked
-            if blocked { bridge.purgeAllAudio() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in
-            bridge.purgeAllAudio()
-        }
-        if blocked {
-            Color.black.ignoresSafeArea()
-            Text("Skärminspelning blockerad")
-                .foregroundColor(.white).font(.headline)
-        }
-        }
-        .sheet(isPresented: $bridge.showIdentitySheet, onDismiss: { bridge.pushIdentityState() }) {
-            IdentitySheetView(identity: .shared, store: .shared)
-        }
-        .sheet(item: $bridge.reader, onDismiss: { bridge.readerDismissed() }) { route in
-            NativeNoteReader(url: route.url) { outcome in
-                bridge.outcome(route.id, generation: route.generation, outcome)
+            TabView(selection: $selectedTab) {
+                ChatsTabView(bridge: bridge, store: store).tabItem { Label("Chattar", systemImage: "bubble.left.and.bubble.right") }.tag(Tab.chats)
+                NotesTabView().tabItem { Label("Anteckningar", systemImage: "lock.doc") }.tag(Tab.notes)
+                IdentitySheetView(identity: .shared, store: store, embedded: true).tabItem { Label("Identitet", systemImage: "person.badge.key") }.tag(Tab.identity)
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in blocked = UIScreen.main.isCaptured; bridge.captureBlocked = blocked; if blocked { bridge.purgeAllAudio() } }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in bridge.purgeAllAudio() }
+            if blocked { Color.black.ignoresSafeArea(); Text("Skärminspelning blockerad").foregroundColor(.white).font(.headline) }
         }
+        .sheet(isPresented: $bridge.showIdentitySheet, onDismiss: { bridge.pushIdentityState() }) { IdentitySheetView(identity: .shared, store: store) }
+        .sheet(item: $bridge.reader, onDismiss: { bridge.readerDismissed() }) { route in NativeNoteReader(url: route.url) { outcome in bridge.outcome(route.id, generation: route.generation, outcome) } }
     }
 }
-
 private struct StudioWebView: UIViewRepresentable {
     @ObservedObject var bridge: StudioBridge
     func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
@@ -429,5 +408,49 @@ private struct StudioWebView: UIViewRepresentable {
                 decisionHandler(.cancel)
             }
         }
+    }
+}
+
+struct ChatsTabView: View {
+    @ObservedObject var bridge: StudioBridge
+    @ObservedObject var store: ContactStore
+    @State private var activeChatContact: TrustedContact?
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.contacts.isEmpty {
+                    VStack(spacing: 16) {
+                        Image(systemName: "lock.shield").font(.system(size: 44)).foregroundStyle(.secondary)
+                        Text("Inga sparade kontakter ännu").font(.headline)
+                        Text("Lägg till en kontakt via QR-kod eller inbjudningslänk för att starta en krypterad chatt.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 32)
+                        Button { bridge.showIdentitySheet = true } label: { Label("Lägg till kontakt", systemImage: "plus") }.buttonStyle(.borderedProminent).tint(.green)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        ForEach(store.contacts) { contact in
+                            Button { store.selectedContactID = contact.id; bridge.pushIdentityState(); activeChatContact = contact } label: {
+                                HStack(spacing: 12) {
+                                    Circle().fill(Color.green.opacity(0.18)).frame(width: 40, height: 40).overlay(Text(String(contact.name.prefix(1)).uppercased()).font(.headline).foregroundStyle(.green))
+                                    VStack(alignment: .leading, spacing: 3) { Text(contact.name).font(.headline).foregroundStyle(.primary); Text(contact.verified ? "Verifierad kontakt · E2EE" : "Overifierad · E2EE").font(.caption).foregroundStyle(contact.verified ? .green : .secondary) }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                                }.padding(.vertical, 4)
+                            }
+                        }.onDelete { offsets in offsets.map { store.contacts[$0].id }.forEach { store.removeContact(id: $0) } }
+                    }
+                }
+            }
+            .navigationTitle("Chattar").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { bridge.showIdentitySheet = true } label: { Label("Lägg till kontakt", systemImage: "plus") } } }
+            .navigationDestination(item: $activeChatContact) { contact in StudioChatScreen(bridge: bridge, contact: contact) }
+        }
+    }
+}
+
+struct StudioChatScreen: View {
+    @ObservedObject var bridge: StudioBridge
+    let contact: TrustedContact
+    var body: some View {
+        StudioWebView(bridge: bridge).background(Color(uiColor: .systemBackground)).navigationTitle(contact.name).navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar).onAppear { ContactStore.shared.selectedContactID = contact.id; bridge.pushIdentityState() }
     }
 }
