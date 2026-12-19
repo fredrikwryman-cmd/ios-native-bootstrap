@@ -11,6 +11,7 @@ struct PublicContactBundle: Codable, Equatable {
 }
 
 final class IdentityManager: ObservableObject {
+    static var selfTestPeer: IdentityManager?
     static let shared = IdentityManager()
     private let service = "se.rabbitnotes.ios.identity.v1"
     private let dhAccount = "curve25519.dh.private"

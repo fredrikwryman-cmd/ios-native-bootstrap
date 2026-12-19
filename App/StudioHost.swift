@@ -46,6 +46,11 @@ final class StudioBridge: ObservableObject {
     }
 
     func handle(_ message: WKScriptMessage) {
+        if let body = message.body as? [String: Any],
+           (body["action"] as? String == "closeChat" || body["type"] as? String == "closeChat") {
+            DispatchQueue.main.async { self.onCloseChat?() }
+            return
+        }
         guard let payload = message.body as? [String: Any],
               let action = payload["action"] as? String else { return }
         switch action {
@@ -116,6 +121,7 @@ final class StudioBridge: ObservableObject {
             "event": "identityState",
             "myName": IdentityManager.shared.displayName,
             "myFingerprint": IdentityManager.shared.ownFingerprint,
+            "activeContactID": ContactStore.shared.activeContact?.id ?? "",
             "activeContactName": ContactStore.shared.activeContact?.name ?? "",
             "activeContactVerified": ContactStore.shared.activeContact?.verified ?? false
         ]
@@ -125,19 +131,36 @@ final class StudioBridge: ObservableObject {
         webView?.evaluateJavaScript("window.rabbitNativeIdentityEvent(\(json))", completionHandler: nil)
     }
 
+    var onCloseChat: (() -> Void)?
     private var relayFetching = false
+
+    func setChatActive(_ active: Bool) {
+        webView?.evaluateJavaScript("window.rabbitNativeChatActive = \(active ? "true" : "false");", completionHandler: nil)
+    }
 
     func handleRelay(_ message: WKScriptMessage) {
         guard let payload = message.body as? [String: Any],
               let action = payload["action"] as? String else { return }
+        let clientMsgID = payload["clientMsgID"] as? String ?? ""
+        let startFingerprint = IdentityManager.shared.ownFingerprint
         switch action {
         case "sendText":
             guard let text = payload["text"] as? String, !text.isEmpty,
-                  let peer = ContactStore.shared.activeContact else { return }
-            let clientMsgID = payload["clientMsgID"] as? String ?? ""
+                  let peer = ContactStore.shared.activeContact else {
+                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Ingen aktiv mottagare vald."])
+                return
+            }
             Task {
                 do {
+                    guard IdentityManager.shared.ownFingerprint == startFingerprint else {
+                        pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
+                        return
+                    }
                     let env = try CryptoEnvelopeEngine.sealText(text, to: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64)
+                    guard IdentityManager.shared.ownFingerprint == startFingerprint else {
+                        pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
+                        return
+                    }
                     try await RelayClient.shared.send(env)
                     pushRelay(["event": "relaySent", "clientMsgID": clientMsgID, "envelopeID": env.envelopeID])
                 } catch let err as RelayError {
@@ -147,17 +170,35 @@ final class StudioBridge: ObservableObject {
                 }
             }
         case "sendVoice":
+            guard let peer = ContactStore.shared.activeContact else {
+                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Ingen aktiv mottagare vald."])
+                return
+            }
             guard let clipID = payload["clipId"] as? String,
-                  var clip = clips.removeValue(forKey: clipID),
-                  let peer = ContactStore.shared.activeContact else { return }
-            let clientMsgID = payload["clientMsgID"] as? String ?? ""
-            let samples = clip.samples; let rate = clip.rate; let profile = clip.profile.rawValue
-            clip.zeroize()
+                  var clip = clips.removeValue(forKey: clipID) else {
+                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Röstklippet saknas eller har rensats."])
+                return
+            }
+            defer { clip.zeroize() }
+            guard IdentityManager.shared.ownFingerprint == startFingerprint else {
+                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
+                return
+            }
+            let sealedEnv: EncryptedEnvelope
+            do {
+                sealedEnv = try CryptoEnvelopeEngine.sealVoice(samples: clip.samples, sampleRate: clip.rate, profile: clip.profile.rawValue, to: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64)
+            } catch {
+                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Röstmeddelandet kunde inte krypteras."])
+                return
+            }
             Task {
                 do {
-                    let env = try CryptoEnvelopeEngine.sealVoice(samples: samples, sampleRate: rate, profile: profile, to: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64)
-                    try await RelayClient.shared.send(env)
-                    pushRelay(["event": "relaySent", "clientMsgID": clientMsgID, "envelopeID": env.envelopeID])
+                    guard IdentityManager.shared.ownFingerprint == startFingerprint else {
+                        pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
+                        return
+                    }
+                    try await RelayClient.shared.send(sealedEnv)
+                    pushRelay(["event": "relaySent", "clientMsgID": clientMsgID, "envelopeID": sealedEnv.envelopeID])
                 } catch let err as RelayError {
                     pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": err.localizedDescription])
                 } catch {
@@ -190,7 +231,7 @@ final class StudioBridge: ObservableObject {
                     }
                 }
                 pushRelay(["event": "relaySynced", "count": envelopes.count])
-            } catch {}
+            } catch { pushRelay(["event": "relayError", "clientMsgID": "", "message": "Kunde inte synka postboxen."]) }
         }
     }
 
@@ -260,7 +301,7 @@ final class StudioBridge: ObservableObject {
                 let id = UUID().uuidString
                 clips[id] = clip
                 audioReady = false
-                send(["event": "audioCommitted", "clipId": id,
+                send(["event": "audioCommitted", "clipId": id, "profile": clip.profile.rawValue,
                       "duration": Double(clip.samples.count) / clip.rate])
             } catch {
                 audioReady = false
@@ -338,6 +379,7 @@ struct StudioRoot: View {
     @State private var selectedTab: Tab = .chats
     @StateObject private var bridge = StudioBridge()
     @ObservedObject private var store = ContactStore.shared
+    @Environment(\.scenePhase) private var scenePhase
     @State private var blocked = UIScreen.main.isCaptured
     var body: some View {
         ZStack {
@@ -348,6 +390,7 @@ struct StudioRoot: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in blocked = UIScreen.main.isCaptured; bridge.captureBlocked = blocked; if blocked { bridge.purgeAllAudio() } }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in bridge.purgeAllAudio() }
+            .onChange(of: scenePhase) { _, phase in if phase != .active { bridge.purgeAllAudio() } }
             if blocked { Color.black.ignoresSafeArea(); Text("Skärminspelning blockerad").foregroundColor(.white).font(.headline) }
         }
         .sheet(isPresented: $bridge.showIdentitySheet, onDismiss: { bridge.pushIdentityState() }) { IdentitySheetView(identity: .shared, store: store) }
@@ -425,7 +468,7 @@ struct ChatsTabView: View {
                         Text("Inga sparade kontakter ännu").font(.headline)
                         Text("Lägg till en kontakt via QR-kod eller inbjudningslänk för att starta en krypterad chatt.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 32)
                         Button { bridge.showIdentitySheet = true } label: { Label("Lägg till kontakt", systemImage: "plus") }.buttonStyle(.borderedProminent).tint(.green)
-                        Button { let demoPeer = IdentityManager(ephemeral: true); demoPeer.updateDisplayName("Testkontakt (E2EE)"); if case .success(let c) = store.importContact(from: demoPeer.inviteCode()) { store.selectedContactID = c.id; bridge.pushIdentityState(); activeChatContact = c; showChat = true } } label: { Label("Skapa självtest-kontakt (E2EE)", systemImage: "person.crop.circle.badge.checkmark") }.buttonStyle(.bordered)
+                        Button { let demoPeer = IdentityManager(ephemeral: true); IdentityManager.selfTestPeer = demoPeer; demoPeer.updateDisplayName("Testkontakt (E2EE)"); if case .success(let c) = store.importContact(from: demoPeer.inviteCode()) { store.selectedContactID = c.id; bridge.pushIdentityState(); activeChatContact = c; showChat = true } } label: { Label("Skapa självtest-kontakt (E2EE)", systemImage: "person.crop.circle.badge.checkmark") }.buttonStyle(.bordered)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
@@ -438,13 +481,13 @@ struct ChatsTabView: View {
                                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                                 }.padding(.vertical, 4)
                             }
-                        }.onDelete { offsets in offsets.map { store.contacts[$0].id }.forEach { store.removeContact(id: $0) } }
+                        }.onDelete { offsets in let ids = offsets.map { store.contacts[$0].id }; if let cur = activeChatContact?.id, ids.contains(cur) { showChat = false; activeChatContact = nil }; ids.forEach { store.removeContact(id: $0) } }
                     }
                 }
             }
             .navigationTitle("Chattar").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { bridge.showIdentitySheet = true } label: { Label("Lägg till kontakt", systemImage: "plus") } } }
-            .navigationDestination(isPresented: $showChat) { if let contact = activeChatContact { StudioChatScreen(bridge: bridge, contact: contact) } }
+            .navigationDestination(isPresented: $showChat) { if let contact = activeChatContact { StudioChatScreen(bridge: bridge, contact: contact, onClose: { showChat = false }) } }
         }
     }
 }
@@ -452,7 +495,8 @@ struct ChatsTabView: View {
 struct StudioChatScreen: View {
     @ObservedObject var bridge: StudioBridge
     let contact: TrustedContact
+    var onClose: (() -> Void)? = nil
     var body: some View {
-        StudioWebView(bridge: bridge).background(Color(uiColor: .systemBackground)).navigationTitle(contact.name).navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar).onAppear { ContactStore.shared.selectedContactID = contact.id; bridge.pushIdentityState() }
+        StudioWebView(bridge: bridge).background(Color(uiColor: .systemBackground)).navigationTitle(contact.name).navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar).onAppear { bridge.onCloseChat = onClose; bridge.setChatActive(true); ContactStore.shared.selectedContactID = contact.id; bridge.pushIdentityState() }.onDisappear { bridge.setChatActive(false); bridge.purgeAllAudio() }
     }
 }

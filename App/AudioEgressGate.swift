@@ -7,7 +7,7 @@ final class AudioEgressGate {
     enum Profile: String, CaseIterable { case vind, radio, skugga, dimma, ren }
     struct Session: Equatable { fileprivate let id: UUID }
     struct Frame {
-        let samples: [Float]
+        var samples: [Float]
         let sampleRate: Double
         fileprivate let sessionID: UUID
         fileprivate let sequence: UInt64
@@ -64,9 +64,8 @@ final class AudioEgressGate {
         clearLocked()
     }
     private func clearLocked() {
-        for var frame in queue {
-            var s = frame.samples
-            for i in s.indices { s[i] = 0 }
+        for i in queue.indices {
+            for idx in queue[i].samples.indices { queue[i].samples[idx] = 0 }
         }
         queue.removeAll(keepingCapacity: false)
         active = nil; profile = nil; key = nil; lastSequence = 0

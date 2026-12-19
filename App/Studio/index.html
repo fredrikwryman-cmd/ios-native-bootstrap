@@ -798,6 +798,7 @@ function setReviewPlayback(playing) {
     : '<path d="M8 5v14l11-7z"/>';
 }
 $('#vsCloseBtn').addEventListener('click', () => {
+  if (typeof discardReview === 'function') discardReview();
   receiptView.textContent = '';
   vs.classList.remove('show');
   setVState('idle');
@@ -935,6 +936,7 @@ window.rabbitNativeAudioEvent = event => {
     else nativeAudio({action:'cancelRecording'});
   } else if (event.event === 'audioCommitted') {
     pendingVoiceCommit = false;
+    if (event.profile) selectedProfile = event.profile;
     reviewClip = {id:event.clipId,duration:event.duration,profile:selectedProfile,playing:false};
     vs.classList.add('show'); setVState('review');
     setReviewPlayback(false);
@@ -1041,14 +1043,17 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && cur) close
 })();
 
 /* ---------- Header actions ---------- */
-$('#backBtn').addEventListener('click', () => toast('3 olästa chattar', I.info));
+$('#backBtn').addEventListener('click', () => {
+  if (window.webkit?.messageHandlers?.rabbitNotes) { window.webkit.messageHandlers.rabbitNotes.postMessage({ action: 'closeChat' }); return; }
+  toast('3 olästa chattar', I.info);
+});
 $('#contactBtn').addEventListener('click', () => {
   window.webkit?.messageHandlers?.rabbitIdentity?.postMessage({ action: 'openIdentity' });
 });
 let hasActivePeer = false, relaySeq = 0;
 const relayPending = {}, seenEnvelopes = new Set();
 const triggerRelaySync = () => window.webkit?.messageHandlers?.rabbitRelay?.postMessage({ action: 'fetchInbox' });
-setInterval(() => { if (document.visibilityState === 'visible') triggerRelaySync(); }, 4000);
+setInterval(() => { if (document.visibilityState === 'visible' && window.rabbitNativeChatActive !== false) triggerRelaySync(); }, 4000);
 
 window.rabbitNativeRelayEvent = ev => {
   if (ev.event === 'relaySent') {
@@ -1061,6 +1066,7 @@ window.rabbitNativeRelayEvent = ev => {
     if (m) m.innerHTML = I.ban + esc(ev.message || 'Kunde inte skickas');
     toast(ev.message || 'Reläfel', I.ban);
   } else if (ev.event === 'relayMessage') {
+    if (window.rabbitActiveContactID && ev.senderID && ev.senderID !== window.rabbitActiveContactID) return;
     if (seenEnvelopes.has(ev.envelopeID)) return;
     seenEnvelopes.add(ev.envelopeID);
     if (ev.kind === 'text') {
@@ -1074,7 +1080,10 @@ window.rabbitNativeRelayEvent = ev => {
 };
 
 window.rabbitNativeIdentityEvent = data => {
+  const prevID = window.rabbitActiveContactID || '';
+  window.rabbitActiveContactID = data.activeContactID || '';
   hasActivePeer = Boolean(data.activeContactName);
+  if (prevID !== window.rabbitActiveContactID) { seed(); }
   if (hasActivePeer) triggerRelaySync();
   const name = data.activeContactName || ('Ditt ID: ' + (data.myName || ''));
   $('#contactName').textContent = name;
@@ -1091,6 +1100,7 @@ function seed() {
   timers.forEach(clearTimeout); timers = [];
   if (cur) closeSheet();
   chat.innerHTML = ''; notes = {}; lastFrom = null;
+  if (window.rabbitActiveContactID) { chat.insertAdjacentHTML('beforeend', '<div class="day"><b>Idag</b></div><div class="sys"><span>End-to-end-krypterad chatt · Rabbit Relay</span></div>'); return; }
   chat.insertAdjacentHTML('beforeend', `<div class="day"><b>Idag</b> 09:12</div><div class="sys">${I.shield}<span>Lokal chattdemo. Vanliga meddelanden skickas inte och är inte E2EE.</span></div>`);
   bubble('in', 'Hej! Har du fått nya builden?', false);
   bubble('out', 'Japp, testar den nu. Röstskyddet funkar riktigt bra.', false);
