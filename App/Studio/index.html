@@ -883,7 +883,7 @@ function seed() {
   setMode('text'); clearField();
   scrollDown(false);
 }
-$('#reset').addEventListener('click', () => { seed(); toast('Demon återställdes', I.check); });
+$('#reset').addEventListener('click', () => { if (Object.values(notes).some(n => n.native)) { toast('Riktiga anteckningskort kan inte nollställas här', I.info); return; } seed(); toast('Demon återställdes', I.check); });
 
 const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches;
 requestAnimationFrame(() => { setTheme(prefersDark ? 'dark' : 'light'); fit(); });
