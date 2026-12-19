@@ -26,11 +26,11 @@ assert.match(pipeline, /gate\.block\(\)/);
 assert.doesNotMatch(playback, /inputNode|installTap/);
 for (const action of ['startRecording','cancelRecording','stopAndCommitRecording','playVoiceClip','stopVoiceClip']) {
   assert.ok(bridge.includes('case "' + action + '"'), 'missing native handler: ' + action);
-  assert.ok(html.includes("action: '" + action + "'"), 'missing JS event: ' + action);
+  assert.match(html, new RegExp("action:\\s*'" + action + "'"), 'missing JS event: ' + action);
 }
 assert.match(bridge, /name: "rabbitAudio"/);
 assert.match(bridge, /rabbitNativeAudioEvent/);
-assert.match(html, /nativeAudio\(\{ action: 'cancelRecording' \}\)/);
+assert.match(html, /nativeAudio\(\{\s*action:\s*'cancelRecording'\s*\}\)/);
 assert.match(html, /audioCommitted/);
 assert.match(html, /audioError/);
 assert.match(html, /if \(!clipId\) return/);
