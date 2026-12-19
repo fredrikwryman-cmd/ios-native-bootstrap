@@ -12,6 +12,16 @@ final class AudioPipeline {
     private let capture = AVAudioEngine()
     private var session: AudioEgressGate.Session?
     private var recording = false
+    private var tapInstalled = false
+    private var interruptionObserver: NSObjectProtocol?
+
+    init() {
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.stop() }
+        }
+    }
 
     func start() async throws {
         stop()
@@ -37,6 +47,7 @@ final class AudioPipeline {
                     self?.process(samples, rate: format.sampleRate, session: current)
                 }
             }
+            tapInstalled = true
             try capture.start()
             recording = true
         } catch {
@@ -64,7 +75,10 @@ final class AudioPipeline {
         recording = false
         session = nil
         gate.block()
-        capture.inputNode.removeTap(onBus: 0)
+        if tapInstalled {
+            capture.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
         capture.stop()
         playback.stop()
         permissions.deactivate()
