@@ -45,7 +45,7 @@ enum PostQuantumKEM {
     /// the contact bundle. nil where the OS has no ML-KEM.
     static func generate() -> (seed: Data, publicKey: Data)? {
         guard #available(iOS 26.0, macOS 26.0, *) else { return nil }
-        let key = MLKEM768.PrivateKey()
+        guard let key = try? MLKEM768.PrivateKey() else { return nil }
         return (Data(key.seedRepresentation), key.publicKey.rawRepresentation)
     }
 
@@ -53,7 +53,7 @@ enum PostQuantumKEM {
     /// storing the public half as well.
     static func publicKey(fromSeed seed: Data) -> Data? {
         guard #available(iOS 26.0, macOS 26.0, *), seed.count == seedBytes else { return nil }
-        guard let key = try? MLKEM768.PrivateKey(seedRepresentation: seed) else { return nil }
+        guard let key = try? MLKEM768.PrivateKey(seedRepresentation: seed, publicKey: nil) else { return nil }
         return key.publicKey.rawRepresentation
     }
 
@@ -63,8 +63,8 @@ enum PostQuantumKEM {
         guard #available(iOS 26.0, macOS 26.0, *) else { throw KEMError.unavailable }
         guard raw.count == publicKeyBytes else { throw KEMError.malformed }
         guard let peer = try? MLKEM768.PublicKey(rawRepresentation: raw) else { throw KEMError.malformed }
-        let result = peer.encapsulate()
-        let secret = result.sharedSecret.withUnsafeBytes { Data($0) }
+        guard let result = try? peer.encapsulate() else { throw KEMError.malformed }
+        let secret = bytes(result.sharedSecret)
         guard secret.count == secretBytes, result.encapsulated.count == ciphertextBytes else { throw KEMError.malformed }
         return (Data(result.encapsulated), secret)
     }
@@ -73,11 +73,18 @@ enum PostQuantumKEM {
     static func decapsulate(_ ciphertext: Data, seed: Data) throws -> Data {
         guard #available(iOS 26.0, macOS 26.0, *) else { throw KEMError.unavailable }
         guard ciphertext.count == ciphertextBytes, seed.count == seedBytes else { throw KEMError.malformed }
-        guard let key = try? MLKEM768.PrivateKey(seedRepresentation: seed) else { throw KEMError.malformed }
+        guard let key = try? MLKEM768.PrivateKey(seedRepresentation: seed, publicKey: nil) else { throw KEMError.malformed }
         guard let shared = try? key.decapsulate(ciphertext) else { throw KEMError.decapsulationFailed }
-        let secret = shared.withUnsafeBytes { Data($0) }
+        let secret = bytes(shared)
         guard secret.count == secretBytes else { throw KEMError.decapsulationFailed }
         return secret
+    }
+
+    /// Reads a shared secret out as bytes. Written against ContiguousBytes rather than against the
+    /// concrete type, because the protocol's own withUnsafeBytes hands the closure an
+    /// UnsafeRawBufferPointer with no ambiguity, whichever of CryptoKit's secret types comes back.
+    private static func bytes<T: ContiguousBytes>(_ value: T) -> Data {
+        value.withUnsafeBytes { Data($0) }
     }
 
     /// Whether a base64 string is a well-formed encapsulation key. Used before a bundle is trusted, so a
