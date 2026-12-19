@@ -211,6 +211,7 @@ final class StealthLock: ObservableObject {
     private let store: SecureKeyValueStore
     private var burnHandlers: [() -> Void] = []
     private var lockHandlers: [() -> Void] = []
+    private var unlockHandlers: [() -> Void] = []
 
     @Published private(set) var isLocked: Bool
     @Published private(set) var onboardingCompleted: Bool
@@ -233,6 +234,10 @@ final class StealthLock: ObservableObject {
     /// buffers in RAM and taking the Tor session down belong here, not in front of the cover.
     func onLock(_ handler: @escaping () -> Void) { lockHandlers.append(handler) }
 
+    /// Runs when the lock opens, whichever gesture opened it. What the lock tore down has to be built
+    /// back up here: the Tor circuit and the chat the DOM wipe emptied.
+    func onUnlock(_ handler: @escaping () -> Void) { unlockHandlers.append(handler) }
+
     // MARK: Locking
 
     func lock() {
@@ -244,9 +249,13 @@ final class StealthLock: ObservableObject {
     }
 
     private func unlock() {
+        let wasLocked = isLocked
         isLocked = false
         failedAttempts = 0
         store.remove(Account.locked)
+        // Only when something was actually sealed. Opening an app that was never locked must not
+        // trigger a reload of a chat nobody closed.
+        if wasLocked { unlockHandlers.forEach { $0() } }
     }
 
     // MARK: Enrolment

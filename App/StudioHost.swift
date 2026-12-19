@@ -157,12 +157,21 @@ final class StudioBridge: ObservableObject {
             "myFingerprint": IdentityManager.shared.ownFingerprint,
             "activeContactID": ContactStore.shared.activeContact?.id ?? "",
             "activeContactName": ContactStore.shared.activeContact?.name ?? "",
-            "activeContactVerified": ContactStore.shared.activeContact?.verified ?? false
+            "activeContactVerified": ContactStore.shared.activeContact?.verified ?? false,
+            // ETAPP 14: the contact's own self-destruct time, or the profile's default when it has none.
+            "activeContactBurnSeconds": Self.burnSeconds(for: ContactStore.shared.activeContact)
         ]
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8) else { return }
         webView?.evaluateJavaScript("window.rabbitNativeIdentityEvent(\(json))", completionHandler: nil)
+    }
+
+    /// The contact card may override the profile's default. 0 means no timer at all.
+    static func burnSeconds(for contact: TrustedContact?) -> Int {
+        guard let contact else { return 0 }
+        return BurnPolicy.seconds(contactOverride: contact.burnAfterReadingSeconds,
+                                  fallback: ProfileStore.shared.profile.defaultBurn)
     }
 
     var onCloseChat: (() -> Void)?
@@ -171,8 +180,54 @@ final class StudioBridge: ObservableObject {
     @Published var showVoiceStudio = false
     private var relayFetching = false
 
+    private(set) var chatActive = false
+
     func setChatActive(_ active: Bool) {
+        chatActive = active
         webView?.evaluateJavaScript("window.rabbitNativeChatActive = \(active ? "true" : "false");", completionHandler: nil)
+    }
+
+    /// ETAPP 14: a screenshot taken inside a chat. The user is told in their own flow, and the other
+    /// side is told over the same ratcheted channel as everything else. Outside a chat there is
+    /// nothing of the conversation on screen, so nothing is sent.
+    func reportScreenshot() {
+        guard chatActive else { return }
+        pushRelay(["event": "systemNotice", "notice": SystemNotice.screenshot.rawValue, "own": true])
+        // The self-test contact is a loopback, and the notice is let through to it on purpose: it is the
+        // only way to see the envelope travel the real E2EE path with a single phone. The chat then
+        // shows both lines, your own and the one that came back.
+        guard let peer = ContactStore.shared.activeContact else { return }
+        let startFingerprint = IdentityManager.shared.ownFingerprint
+        Task {
+            let session = ContactStore.shared.ratchetSession(for: peer.id)
+            guard let outbox = peer.outboxQueueId, session.exists,
+                  IdentityManager.shared.ownFingerprint == startFingerprint else { return }
+            do {
+                let env = try CryptoEnvelopeEngine.sealSystem(.screenshot, toQueue: outbox,
+                                                              recipientDHPubBase64: peer.dhPubBase64,
+                                                              recipientSigPubBase64: peer.sigPubBase64,
+                                                              ratchet: session)
+                await RelayJitter.wait()
+                guard IdentityManager.shared.ownFingerprint == startFingerprint else { return }
+                try await RelayClient.shared.send(env, toQueue: outbox)
+            } catch {
+                // A notice that cannot be delivered is not worth an error in the user's face; the local
+                // line in their own flow already told them what happened.
+                pushRelay(["event": "systemNotice", "notice": SystemNotice.screenshot.rawValue,
+                           "own": true, "undelivered": true])
+            }
+        }
+    }
+
+    /// Stealth Lock: the cover is already up, but the text would otherwise still be in the web view's
+    /// DOM behind it. Called the moment the lock closes.
+    func wipeChatDOM() {
+        webView?.evaluateJavaScript("window.rabbitNativeWipeDOM && window.rabbitNativeWipeDOM();", completionHandler: nil)
+    }
+
+    /// After the right gesture: rebuild the active chat and fetch the mailbox again.
+    func reloadChatAfterUnlock() {
+        webView?.evaluateJavaScript("window.rabbitNativeReloadChat && window.rabbitNativeReloadChat();", completionHandler: nil)
     }
 
     func handleRelay(_ message: WKScriptMessage) {
@@ -338,6 +393,13 @@ final class StudioBridge: ObservableObject {
             pushRelay(["event": "relayMessage", "kind": "text", "envelopeID": opened.envelopeID, "senderID": contact.id, "senderName": contact.name, "text": txt, "createdAt": opened.createdAt])
             return true
         }
+        // ETAPP 14: a notice from the other side. The token decides which sentence the user reads; the
+        // peer never supplies the wording.
+        if opened.kind == "system", let raw = opened.text, let notice = SystemNotice(rawValue: raw) {
+            pushRelay(["event": "systemNotice", "notice": notice.rawValue, "own": false,
+                       "envelopeID": opened.envelopeID, "senderID": contact.id, "senderName": contact.name])
+            return true
+        }
         if opened.kind == "voice", let samples = opened.audioSamples, let rate = opened.sampleRate,
            let prof = AudioEgressGate.Profile(rawValue: opened.voiceProfile ?? "dimma") {
             let clipID = UUID().uuidString
@@ -445,6 +507,11 @@ final class StudioBridge: ObservableObject {
         case "stopVoiceClip":
             audio.stopPlayback()
             send(["event": "audioStopped"])
+        case "purgeVoiceClip":
+            // ETAPP 14: a burned voice message must go from RAM too, not only from the DOM.
+            guard let id = payload["clipId"] as? String else { return }
+            if var clip = clips.removeValue(forKey: id) { clip.zeroize() }
+            audio.stopPlayback()
         default: break
         }
     }
@@ -488,6 +555,21 @@ final class StudioBridge: ObservableObject {
     }
 }
 
+/// The app-switcher veil. Fully opaque, no blur and no live content behind it: a blurred screenshot
+/// is still a screenshot of the conversation. Only the lock mark, which says nothing about what is
+/// underneath.
+struct PrivacyVeil: View {
+    var body: some View {
+        ZStack {
+            Color(red: 0.03, green: 0.05, blue: 0.04).ignoresSafeArea()
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 38))
+                .foregroundStyle(.white.opacity(0.16))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 struct ContactCardRoute: Identifiable {
     let id: String
 }
@@ -508,6 +590,8 @@ struct StudioRoot: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var blocked = UIScreen.main.isCaptured
     @State private var installedSecurityHandlers = false
+    /// Up whenever the app is not in the foreground, so nothing readable reaches the app switcher.
+    @State private var veiled = false
 
     var body: some View {
         ZStack {
@@ -520,12 +604,18 @@ struct StudioRoot: View {
             // The cover goes above everything the app draws, including the capture block, and is the
             // only thing on screen while the lock is closed.
             if lock.isLocked { StealthLockScreen().transition(.opacity) }
+            // ETAPP 14: the app switcher photographs the window the moment the phase leaves .active, so
+            // the veil is opaque and sits above everything, the lock's own cover included.
+            if veiled { PrivacyVeil() }
             BurnCountdownOverlay()
         }
         .onAppear { installSecurityHandlers() }
         .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in blocked = UIScreen.main.isCaptured; bridge.captureBlocked = blocked; if blocked { bridge.purgeAllAudio() } }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in bridge.purgeAllAudio() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in bridge.purgeAllAudio(); bridge.reportScreenshot() }
         .onChange(of: scenePhase) { _, phase in
+            // The veil goes up first, before anything slower runs, because the snapshot is taken as the
+            // phase changes rather than after it.
+            veiled = phase != .active
             if phase != .active { bridge.purgeAllAudio(); bridge.suspendTorTransport() } else if !lock.isLocked { bridge.startTorTransport() }
         }
         .task { if !lock.isLocked && lock.onboardingCompleted { bridge.startTorTransport() } }
@@ -550,11 +640,20 @@ struct StudioRoot: View {
         guard !installedSecurityHandlers else { return }
         installedSecurityHandlers = true
         lock.onLock {
+            // The DOM goes first: it is the only place a message is still readable once the cover is up.
+            bridge.wipeChatDOM()
             bridge.purgeAllAudio()
             bridge.suspendTorTransport()
             dropInbox.purge()
         }
+        lock.onUnlock {
+            // The lock took Tor down with it, and the transport is fail-closed, so the circuit has to
+            // come back before the chat can fetch anything.
+            bridge.startTorTransport()
+            bridge.reloadChatAfterUnlock()
+        }
         lock.onBurn {
+            bridge.wipeChatDOM()
             bridge.purgeAllAudio()
             dropInbox.purge()
             ContactStore.shared.wipeAll()

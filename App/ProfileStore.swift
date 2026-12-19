@@ -59,6 +59,7 @@ enum DropCode {
 /// still usable, not the longest.
 enum BurnAfterReading: Int, CaseIterable, Codable, Identifiable {
     case tenSeconds = 10
+    case thirtySeconds = 30
     case oneMinute = 60
     case fiveMinutes = 300
     case oneHour = 3600
@@ -68,11 +69,31 @@ enum BurnAfterReading: Int, CaseIterable, Codable, Identifiable {
     var title: String {
         switch self {
         case .tenSeconds: return "10 sekunder"
+        case .thirtySeconds: return "30 sekunder"
         case .oneMinute: return "1 minut"
         case .fiveMinutes: return "5 minuter"
         case .oneHour: return "1 timme"
         case .oneDay: return "24 timmar"
         }
+    }
+}
+
+/// ETAPP 14: how long a chat bubble lives, resolved once and the same way everywhere. The contact
+/// card's own time wins over the profile's default; 0 means no timer at all.
+enum BurnPolicy {
+    static func seconds(contactOverride: Int?, fallback: BurnAfterReading) -> Int {
+        guard let contactOverride else { return fallback.rawValue }
+        return max(0, contactOverride)
+    }
+
+    /// mm:ss, and h:mm:ss from an hour up. The chat's own countdown draws the same shape in JS, and
+    /// the node tests run that function to check it against these rules.
+    static func clock(_ seconds: Int) -> String {
+        let total = max(0, seconds)
+        if total >= 3600 {
+            return String(format: "%d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
+        }
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 

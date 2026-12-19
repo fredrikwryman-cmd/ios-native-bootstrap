@@ -163,6 +163,63 @@ struct StealthLockTests {
         emptyLock.lock()
         precondition(emptyLock.attempt(topRow()) == .opened, "FAIL: an unenrolled lock must open on any gesture")
 
+        // ---------- what opening the lock has to put back ----------
+
+        // ETAPP 14: the lock takes the chat's DOM and the Tor circuit down with it, so opening it has
+        // to build both back up. The handlers must fire on the way out, and only when something was
+        // actually sealed.
+        let cycleStore = InMemoryStealthStore()
+        let cycleLock = StealthLock(store: cycleStore)
+        var trail: [String] = []
+        cycleLock.onLock { trail.append("wipeDOM") }
+        cycleLock.onLock { trail.append("purgeAudio") }
+        cycleLock.onUnlock { trail.append("reload") }
+        cycleLock.enroll(unlock: topRow(), duress: leftColumn())
+        cycleLock.completeOnboarding()
+
+        // Opening an app that was never sealed must not reload a chat nobody closed.
+        precondition(cycleLock.attempt(topRow()) == .opened, "FAIL: the real gesture opens")
+        precondition(trail.isEmpty, "FAIL: nothing may fire when the app was not locked, got \(trail)")
+
+        cycleLock.lock()
+        precondition(trail == ["wipeDOM", "purgeAudio"],
+                     "FAIL: the DOM must be wiped first, before anything slower: \(trail)")
+
+        // A rejected gesture must not reload anything.
+        precondition(cycleLock.attempt(UnlockGesture(cells: [1, 2, 3, 0])!) == .rejected, "FAIL: wrong gesture")
+        precondition(trail == ["wipeDOM", "purgeAudio"], "FAIL: a rejected gesture must reload nothing")
+
+        precondition(cycleLock.attempt(topRow()) == .opened, "FAIL: the real gesture opens")
+        precondition(trail == ["wipeDOM", "purgeAudio", "reload"], "FAIL: opening must reload the chat")
+
+        // The duress gesture also opens, so it has to rebuild too, on top of having burned everything.
+        cycleLock.enroll(unlock: topRow(), duress: leftColumn())
+        cycleLock.lock()
+        trail.removeAll()
+        precondition(cycleLock.attempt(leftColumn()) == .duress, "FAIL: duress")
+        precondition(trail == ["wipeDOM", "purgeAudio", "reload"],
+                     "FAIL: the duress gesture must leave the app looking like a normal unlock: \(trail)")
+
+        // ---------- burn-after-reading ----------
+
+        precondition(BurnPolicy.seconds(contactOverride: nil, fallback: .fiveMinutes) == 300,
+                     "FAIL: with no override the profile's default applies")
+        precondition(BurnPolicy.seconds(contactOverride: 30, fallback: .oneHour) == 30,
+                     "FAIL: the contact card's own time must win over the default")
+        precondition(BurnPolicy.seconds(contactOverride: 0, fallback: .oneHour) == 0,
+                     "FAIL: a contact may switch the timer off entirely")
+        precondition(BurnPolicy.seconds(contactOverride: -5, fallback: .oneMinute) == 0,
+                     "FAIL: a negative override must not become a countdown")
+        precondition(BurnAfterReading(rawValue: 30) == .thirtySeconds, "FAIL: 30 s must be one of the choices")
+
+        precondition(BurnPolicy.clock(30) == "0:30", "FAIL: 30 s reads as 0:30")
+        precondition(BurnPolicy.clock(0) == "0:00", "FAIL: zero reads as 0:00")
+        precondition(BurnPolicy.clock(60) == "1:00", "FAIL: a minute reads as 1:00")
+        precondition(BurnPolicy.clock(299) == "4:59", "FAIL: just under five minutes reads as 4:59")
+        precondition(BurnPolicy.clock(3599) == "59:59", "FAIL: just under an hour stays in minutes")
+        precondition(BurnPolicy.clock(3600) == "1:00:00", "FAIL: an hour reads as 1:00:00")
+        precondition(BurnPolicy.clock(86_399) == "23:59:59", "FAIL: a day less a second reads as 23:59:59")
+
         // ---------- the five-second hold ----------
 
         precondition(BurnCountdown.outcome(forPressOf: 0.0) == .stealthLock, "FAIL: a tap seals the app")
@@ -302,6 +359,7 @@ struct StealthLockTests {
         precondition(DropEnvelope.key(forCode: "nope") == nil, "FAIL: an invalid code yields no key")
 
         print("PASS: gesture grid and stretched secrets, lock that survives a relaunch, silent duress burn, "
+            + "lock and unlock handler order, burn-after-reading policy and clock, "
             + "five-second hold with cancel window, profile defaults and wipe, drop code and sealed drops")
     }
 }

@@ -504,6 +504,13 @@ enum DoubleRatchet {
     }
 }
 
+/// ETAPP 14: what a system notice may say, and nothing else. A notice is a token out of this closed
+/// list, never free text, so a peer cannot use one to put words of their own choosing into the other
+/// side's chat flow. The wording the user reads is chosen locally from the token.
+enum SystemNotice: String, CaseIterable, Equatable {
+    case screenshot
+}
+
 final class CryptoEnvelopeEngine {
     enum EnvelopeError: Error { case invalidRecipientKey, invalidSignature, recipientMismatch, corruptedCiphertext, invalidPayload }
     private struct InnerMessage: Codable {
@@ -525,6 +532,13 @@ final class CryptoEnvelopeEngine {
 
     static func sealText(_ text: String, toQueue queueId: String, recipientDHPubBase64: String, recipientSigPubBase64: String, sender: IdentityManager = .shared, ratchet: RatchetSession?) throws -> EncryptedEnvelope {
         let inner = InnerMessage(kind: "text", text: text, pcm16Base64: nil, sampleRate: nil, voiceProfile: nil, replyQueueId: nil, replyFetchToken: nil, ratchetPub: nil)
+        return try seal(inner: inner, kind: "text", toQueue: queueId, recipientDHPubBase64: recipientDHPubBase64, recipientSigPubBase64: recipientSigPubBase64, sender: sender, ratchet: ratchet)
+    }
+
+    // ETAPP 14: a system notice travels as an ordinary text envelope, exactly like an introduction, so
+    // the relay cannot tell a notice from a message, and it is ratcheted like everything else.
+    static func sealSystem(_ notice: SystemNotice, toQueue queueId: String, recipientDHPubBase64: String, recipientSigPubBase64: String, sender: IdentityManager = .shared, ratchet: RatchetSession?) throws -> EncryptedEnvelope {
+        let inner = InnerMessage(kind: "system", text: notice.rawValue, pcm16Base64: nil, sampleRate: nil, voiceProfile: nil, replyQueueId: nil, replyFetchToken: nil, ratchetPub: nil)
         return try seal(inner: inner, kind: "text", toQueue: queueId, recipientDHPubBase64: recipientDHPubBase64, recipientSigPubBase64: recipientSigPubBase64, sender: sender, ratchet: ratchet)
     }
 
@@ -683,6 +697,10 @@ final class CryptoEnvelopeEngine {
             let queue = RelayQueue(queueId: qid, fetchToken: tok)
             guard queue.isConsistent else { throw EnvelopeError.invalidPayload }
             result = DecryptedPayload(envelopeID: envelope.envelopeID, kind: "intro", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: inner.text, audioSamples: nil, sampleRate: nil, voiceProfile: nil, replyQueue: queue, ratchetPub: announced, createdAt: envelope.createdAt)
+        case "system":
+            // Anything that is not in the list is refused outright rather than shown as unknown.
+            guard let raw = inner.text, SystemNotice(rawValue: raw) != nil else { throw EnvelopeError.invalidPayload }
+            result = DecryptedPayload(envelopeID: envelope.envelopeID, kind: "system", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: raw, audioSamples: nil, sampleRate: nil, voiceProfile: nil, replyQueue: nil, ratchetPub: nil, createdAt: envelope.createdAt)
         case "voice":
             guard let b64 = inner.pcm16Base64, let pcmData = Data(base64Encoded: b64), pcmData.count % 2 == 0, let rate = inner.sampleRate else { throw EnvelopeError.invalidPayload }
             var floats: [Float] = []; floats.reserveCapacity(pcmData.count / 2)

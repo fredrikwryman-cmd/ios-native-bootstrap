@@ -179,6 +179,29 @@ struct CryptoEnvelopeTests {
         let afterTooLarge = try aliceSession.loadState()
         precondition(afterTooLarge == beforeTooLarge, "ett kuvert som inte kunde forseglas flyttar inte ratcheten")
 
+        // =============== ETAPP 14: systemnotiser ===============
+
+        // En skarmdumpsvarning ska se ut som ett vanligt textkuvert pa tradet, ratchetas som allt annat
+        // och bara kunna bara en token ur den stangda listan.
+        let sysEnv = try CryptoEnvelopeEngine.sealSystem(.screenshot, toQueue: bobInbox.queueId, recipientDHPubBase64: bobDHB64, recipientSigPubBase64: bobSigB64, sender: alice, ratchet: aliceSession)
+        precondition(sysEnv.kind == "text", "en notis far inte ga att skilja fran ett meddelande pa tradet")
+        precondition(wireBytes(sysEnv) == 4096, "en notis hamnar i samma hink som ett kort meddelande")
+        let openedSys = try CryptoEnvelopeEngine.open(sysEnv, fromQueue: bobInbox.queueId, expectedSenderSigPubBase64: aliceSigB64, recipient: bob, ratchet: bobSession)
+        precondition(openedSys.kind == "system", "mottagaren ska se den som en notis")
+        precondition(openedSys.text == SystemNotice.screenshot.rawValue, "token ska komma fram oforandrad")
+        precondition(SystemNotice(rawValue: openedSys.text ?? "") == .screenshot, "token ska ga att tolka")
+        precondition(openedSys.audioSamples == nil && openedSys.replyQueue == nil, "en notis bar inget annat")
+
+        // Samma kuvert en gang till ska inte ga att oppna: notisen ar ratchetad som allt annat.
+        expectThrow("notis som spelas upp igen") {
+            _ = try CryptoEnvelopeEngine.open(sysEnv, fromQueue: bobInbox.queueId, expectedSenderSigPubBase64: aliceSigB64, recipient: bob, ratchet: bobSession)
+        }
+
+        // En notis med en token som inte finns i listan ska avvisas, inte visas som okand. Det ar det
+        // som hindrar motparten fran att satta egna ord i anvandarens chattflode.
+        precondition(SystemNotice(rawValue: "hacked") == nil, "bara kanda tokens far finnas")
+        precondition(SystemNotice.allCases.count == 1, "listan ar stangd och innehaller bara skarmdumpen")
+
         // =============== ETAPP 11: forward secrecy och nyckelrotation ===============
         // Egen parning med rena raknare, sa att sekvensen nedan gar att folja exakt.
         let fsStorage = InMemoryRatchetStorage()
@@ -355,6 +378,6 @@ struct CryptoEnvelopeTests {
         precondition(fetchReq.fetchToken == bobInbox.fetchToken, "fetch proves ownership with the token")
         precondition(RelayQueue.queueId(forToken: fetchReq.fetchToken) == fetchReq.queueId, "server can rederive the id from the token alone")
 
-        print("PASS: pairwise queues, E2EE text, voice and introductions, sender identity inside the ciphertext, queue-bound signatures, padded frames, per-envelope ratchet with forward secrecy and tamper-safe state")
+        print("PASS: pairwise queues, E2EE text, voice, introductions and ratcheted system notices, sender identity inside the ciphertext, queue-bound signatures, padded frames, per-envelope ratchet with forward secrecy and tamper-safe state")
     }
 }

@@ -112,6 +112,13 @@ body[data-theme="dark"] .phone{background:linear-gradient(140deg,#5B5955 0%,#2E2
 .in .bubble{background:var(--in);color:var(--in-fg);border-bottom-left-radius:6px;transition:background .5s,color .5s}
 .out .bubble{background:var(--emerald);color:#fff;border-bottom-right-radius:6px}
 .meta{font-size:11px;color:var(--mut);margin:3px 6px 2px;display:flex;align-items:center;gap:4px}
+/* Burn-after-reading: en diskret nedräkning under bubblan, aldrig starkare än metaraden. */
+.burnc{font-size:10.5px;color:var(--mut);margin:1px 7px 2px;display:flex;align-items:center;gap:4px;font-family:var(--mono);opacity:.72}
+.burnc svg{width:11px;height:11px;flex:none;color:#E5484D}
+.row.out .burnc{justify-content:flex-end}
+.sys-warn svg{color:#E5484D}
+.row.burning{animation:burnfade .35s ease forwards}
+@keyframes burnfade{to{opacity:0;transform:scale(.96);filter:blur(3px)}}
 .meta svg{width:11px;height:11px}
 .enter{animation:pop .5s var(--spring) both}
 .out.enter{transform-origin:100% 100%}
@@ -935,7 +942,7 @@ $('#vsSendBtn').addEventListener('click', () => {
 function addVoice(secs,clipId,profile,dir='out') {
   if (!clipId) return;
   const bars = Array.from({length:28},()=>`<i style="height:${4+Math.random()*18}px"></i>`).join('');
-  const r = row(dir, `<div class="voice"><button class="v-play" aria-label="Spela upp röstmeddelande">${I.play}</button><div class="v-body"><div class="v-bars">${bars}</div><div class="v-meta"><span>${I.shield}${dir==='in'?'E2EE Röstskydd · '+profile:'Röstskydd · '+profile+' · E2EE'}</span><span class="v-dur">${fmt(secs*1000)}</span></div></div></div>`);
+  const r = row(dir, `<div class="voice" data-clip="${clipId}"><button class="v-play" aria-label="Spela upp röstmeddelande">${I.play}</button><div class="v-body"><div class="v-bars">${bars}</div><div class="v-meta"><span>${I.shield}${dir==='in'?'E2EE Röstskydd · '+profile:'Röstskydd · '+profile+' · E2EE'}</span><span class="v-dur">${fmt(secs*1000)}</span></div></div></div>`);
   const btn = $('.v-play',r);
   btn.addEventListener('click',()=>{
     if (activeVoiceButton === btn) {
@@ -946,6 +953,9 @@ function addVoice(secs,clipId,profile,dir='out') {
       nativeAudio({action:'playVoiceClip',clipId});
     }
   });
+  // Båda anroparna använder raden: den ena hänger på en metarad, den andra startar nedräkningen.
+  // Utan den här raden kastade inkommande röstmeddelanden ett fel i stället för att visas.
+  return r;
 }
 window.rabbitNativeAudioEvent = event => {
   if (event.event === 'audioLevel') {
@@ -1083,6 +1093,8 @@ window.rabbitNativeRelayEvent = ev => {
     const r = relayPending[ev.clientMsgID]; delete relayPending[ev.clientMsgID];
     const m = r?.querySelector('.meta');
     if (m) m.innerHTML = I.check + 'Levererat via Rabbit Relay';
+    // Ett skickat meddelande börjar räkna ned först när det faktiskt är levererat.
+    if (r) armBurn(r);
   } else if (ev.event === 'relayError') {
     const r = relayPending[ev.clientMsgID]; delete relayPending[ev.clientMsgID];
     const m = r?.querySelector('.meta');
@@ -1095,10 +1107,18 @@ window.rabbitNativeRelayEvent = ev => {
     if (ev.kind === 'text') {
       const r = bubble('in', ev.text);
       r.appendChild(metaLine((ev.senderName || 'Kontakt') + ' · E2EE', I.shield));
+      armBurn(r);
     } else if (ev.kind === 'voice') {
       const r = addVoice(ev.duration || 1, ev.clipId, ev.profile || 'dimma', 'in');
       r.appendChild(metaLine((ev.senderName || 'Kontakt') + ' · E2EE Röstskydd', I.shield));
+      armBurn(r);
     }
+  } else if (ev.event === 'systemNotice') {
+    if (!ev.own && ev.envelopeID) {
+      if (seenEnvelopes.has(ev.envelopeID)) return;
+      seenEnvelopes.add(ev.envelopeID);
+    }
+    window.rabbitNativeSystemNotice(ev.notice, Boolean(ev.own), Boolean(ev.undelivered));
   }
 };
 
@@ -1109,6 +1129,7 @@ window.rabbitNativeIdentityEvent = data => {
   if (prevID !== window.rabbitActiveContactID) { seed(); }
   if (hasActivePeer) triggerRelaySync();
   const name = data.activeContactName || ('Ditt ID: ' + (data.myName || ''));
+  window.rabbitBurnSeconds = Number(data.activeContactBurnSeconds || 0);
   $('#contactName').textContent = name;
   $('#contactAvatar').textContent = (data.activeContactName || data.myName || '?').trim().charAt(0).toUpperCase();
 };
@@ -1163,6 +1184,97 @@ function seed() {
   scrollDown(false);
 }
 $('#reset').addEventListener('click', () => { if (Object.values(notes).some(n => n.native)) { toast('Riktiga anteckningskort kan inte nollställas här', I.info); return; } seed(); toast('Demon återställdes', I.check); });
+
+/* ---------- Burn-after-reading ---------- */
+/* Tiden kommer från kontaktkortet, eller från standardtiden i säkerhetscentret, och skickas hit
+   med identitetstillståndet. 0 betyder ingen timer alls. */
+const burnTimers = new Set();
+const burnClock = secs => {
+  if (secs >= 3600) {
+    const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
+    return h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+  return Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
+};
+
+/* Tar bort både noden och det lokala spåret av den: anteckningskortet ur notes, och röstklippet ur
+   appens minne genom att be den nativa sidan nollställa bufferten. */
+function burnRow(r) {
+  if (!r || !r.isConnected) return;
+  r.querySelectorAll('[data-native-note]').forEach(el => { delete notes[el.dataset.nativeNote]; });
+  r.querySelectorAll('[data-clip]').forEach(el => {
+    window.webkit?.messageHandlers?.rabbitAudio?.postMessage({ action: 'purgeVoiceClip', clipId: el.dataset.clip });
+  });
+  r.classList.add('burning');
+  setTimeout(() => r.remove(), 360);
+}
+
+function armBurn(r) {
+  const total = Number(window.rabbitBurnSeconds || 0);
+  if (!total || !r) return r;
+  let left = total;
+  const badge = document.createElement('div');
+  badge.className = 'burnc';
+  const paint = () => { badge.innerHTML = I.fire + '<span>' + burnClock(left) + '</span>'; };
+  paint();
+  badge.setAttribute('aria-label', 'Raderas om ' + burnClock(left));
+  r.appendChild(badge);
+  const entry = { row: r, iv: 0 };
+  entry.stop = () => { clearInterval(entry.iv); burnTimers.delete(entry); };
+  entry.iv = setInterval(() => {
+    left -= 1;
+    if (left <= 0) { entry.stop(); burnRow(r); return; }
+    paint();
+    badge.setAttribute('aria-label', 'Raderas om ' + burnClock(left));
+  }, 1000);
+  burnTimers.add(entry);
+  return r;
+}
+
+/* ---------- Systemnotiser ---------- */
+/* Texten väljs här, av en token. Motparten levererar aldrig några ord. */
+const SYSTEM_NOTICES = {
+  screenshot: { own: 'Du tog en skärmdump', peer: 'Motparten tog en skärmdump' }
+};
+window.rabbitNativeSystemNotice = (notice, own, undelivered) => {
+  const copy = SYSTEM_NOTICES[notice];
+  if (!copy) return;
+  let text = own ? copy.own : copy.peer;
+  if (own && undelivered) text += ' · varningen kunde inte skickas';
+  chat.insertAdjacentHTML('beforeend',
+    '<div class="sys sys-warn">' + I.info + '<span>' + esc(text) + '</span></div>');
+  lastFrom = null;
+  scrollDown();
+};
+
+/* ---------- Stealth Lock ---------- */
+/* Omslaget täcker skärmen, men texten skulle annars ligga kvar i DOM:en bakom det. wipeDOM river
+   allt som visar ett meddelande: bubblorna, anteckningskorten, ett öppet kuvert, utkastet i fältet
+   och röstpanelen. Kallas av StudioHost i samma ögonblick som låset stängs. */
+function wipeDOM() {
+  try { timers.forEach(clearTimeout); } catch (e) {}
+  timers = [];
+  // Nedräkningarna också: en timer som överlever låsningen skulle röra en DOM som inte finns.
+  Array.from(burnTimers).forEach(entry => entry.stop());
+  burnTimers.clear();
+  if (cur) closeSheet();
+  chat.innerHTML = '';
+  notes = {};
+  lastFrom = null;
+  clearField();
+  setMode('text');
+  vs.dataset.s = 'idle';
+  vs.setAttribute('aria-hidden', 'true');
+  vsBackdrop.classList.remove('show');
+  seenEnvelopes.clear();
+  Object.keys(relayPending).forEach(k => { delete relayPending[k]; });
+}
+window.rabbitNativeWipeDOM = wipeDOM;
+
+/* Efter rätt gest byggs den aktiva chatten upp igen och postboxen hämtas på nytt. Det finns ingen
+   kopia av meddelandetexten någonstans i appen, så det som laddas om är chattens eget tillstånd
+   plus det som ligger kvar krypterat i kön. */
+window.rabbitNativeReloadChat = () => { wipeDOM(); seed(); triggerRelaySync(); };
 
 const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches;
 requestAnimationFrame(() => { setTheme(prefersDark ? 'dark' : 'light'); fit(); });
