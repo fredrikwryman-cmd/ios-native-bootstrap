@@ -4,7 +4,7 @@ import UIKit
 
 @main
 struct BootstrapApp: App {
-    var body: some Scene { WindowGroup { PrototypeChat() } }
+    var body: some Scene { WindowGroup { StudioRoot() } }
 }
 
 // BEGIN NOTE LINK POLICY
