@@ -3,6 +3,10 @@ import SwiftUI
 import UIKit
 #endif
 
+/// Namnet pa karusellens koordinatrymd. På filnivå och inte i vyn: linsen läses av en Sendable-closure,
+/// och en statisk egenskap på en huvudaktorsisolerad vy får inte läsas därifrån.
+private let carouselSpace = "avatar-carousel"
+
 /// ETAPP 17: the shipped avatar set as a carousel under a camera's focus brackets. The brackets do not
 /// move; the row slides under them, and whatever is beneath them is the choice. A Gaussian lens makes
 /// that unmistakable: the tile under the brackets is large, sharp and fully coloured, its neighbours
@@ -66,7 +70,7 @@ struct AvatarCarousel: View {
                     tile(index)
                         .id(index)
                         .visualEffect { content, proxy in
-                            let distance = proxy.frame(in: .named(Self.space)).midX - width / 2
+                            let distance = proxy.frame(in: .named(carouselSpace)).midX - width / 2
                             return content
                                 .offset(x: AvatarLens.offset(distance: distance))
                                 .scaleEffect(AvatarLens.scale(distance: distance))
@@ -78,7 +82,7 @@ struct AvatarCarousel: View {
             }
             .scrollTargetLayout()
         }
-        .coordinateSpace(.named(Self.space))
+        .coordinateSpace(.named(carouselSpace))
         // One tile per flick, landing under the brackets. The stride is the tile plus its gap.
         .scrollTargetBehavior(.viewAligned)
         .scrollPosition(id: $focused)
@@ -140,7 +144,6 @@ struct AvatarCarousel: View {
             .animation(.easeInOut(duration: 0.22), value: focused)
     }
 
-    private static let space = "avatar-carousel"
 }
 
 /// One corner of the focus brackets: two short strokes meeting at a right angle.
