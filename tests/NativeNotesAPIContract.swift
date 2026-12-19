@@ -83,6 +83,20 @@ struct APIContractTests {
             case (true, .unavailable), (false, .wrongPasswordOrUnavailable): print("PASS: replay yields no plaintext")
             default: throw ContractFailure(name: "replay")
             }
+            // Password-protected 404 must never permanently tombstone a note.
+            let missing404 = await NativeNotesAPI.open(note.readURL, password: password ?? "") { req in
+                response(req, 404, Data("{}".utf8))
+            }
+            switch (password == nil, missing404) {
+            case (true, .unavailable), (false, .wrongPasswordOrUnavailable):
+                print("PASS: protected 404 stays retryable; unprotected 404 unavailable")
+            default: throw ContractFailure(name: "404 classification")
+            }
+            let missing410 = await NativeNotesAPI.open(note.readURL, password: password ?? "") { req in
+                response(req, 410, Data("{}".utf8))
+            }
+            if case .unavailable = missing410 { print("PASS: HTTP 410 unavailable") }
+            else { throw ContractFailure(name: "410 classification") }
             for status in [500,503,302,400,403] {
                 var count = 0
                 let result = await NativeNotesAPI.open(note.readURL, password: password ?? "") { req in

@@ -155,6 +155,7 @@ enum NativeNotesAPI {
             try Task.checkCancellation()
             switch response.statusCode {
             case 404: return link.flag == 1 ? .wrongPasswordOrUnavailable : .unavailable
+            case 410: return .unavailable
             case 429:
                 let raw = response.value(forHTTPHeaderField: "Retry-After") ?? ""
                 let seconds = (raw.utf8.count <= 8 && raw.utf8.allSatisfy { (48...57).contains($0) }) ? (Int(raw) ?? 0) : 0
