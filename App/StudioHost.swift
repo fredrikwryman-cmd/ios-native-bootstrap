@@ -166,6 +166,9 @@ final class StudioBridge: ObservableObject {
     }
 
     var onCloseChat: (() -> Void)?
+    /// Opened from the contact's name in the chat header. Identifiable so it can drive a sheet.
+    @Published var contactCard: ContactCardRoute?
+    @Published var showVoiceStudio = false
     private var relayFetching = false
 
     func setChatActive(_ active: Bool) {
@@ -358,6 +361,9 @@ final class StudioBridge: ObservableObject {
         switch action {
         case "openIdentity": showIdentitySheet = true
         case "getIdentity": pushIdentityState()
+        case "openContactCard":
+            contactCard = ContactStore.shared.selectedContactID.map(ContactCardRoute.init)
+        case "openVoiceStudio": showVoiceStudio = true
         // The BURN button in the chat header only reports the press. The countdown, the ring and the
         // haptics are the same native ones the four tabs use, so there is one timer and one rule.
         case "burnDown": BurnController.shared.beginHold()
@@ -482,6 +488,10 @@ final class StudioBridge: ObservableObject {
     }
 }
 
+struct ContactCardRoute: Identifiable {
+    let id: String
+}
+
 struct StudioReaderRoute: Identifiable {
     let id: String
     let url: URL
@@ -521,6 +531,8 @@ struct StudioRoot: View {
         .task { if !lock.isLocked && lock.onboardingCompleted { bridge.startTorTransport() } }
         .sheet(isPresented: $bridge.showIdentitySheet, onDismiss: { bridge.pushIdentityState() }) { IdentitySheetView(identity: .shared, store: store) }
         .sheet(item: $bridge.reader, onDismiss: { bridge.readerDismissed() }) { route in NativeNoteReader(url: route.url) { outcome in bridge.outcome(route.id, generation: route.generation, outcome) } }
+        .sheet(item: $bridge.contactCard) { route in NavigationStack { ContactCardView(contactID: route.id, presentedAsSheet: true) } }
+        .sheet(isPresented: $bridge.showVoiceStudio) { NavigationStack { VoiceStudioView(bridge: bridge, presentedAsSheet: true) } }
     }
 
     private var tabs: some View {

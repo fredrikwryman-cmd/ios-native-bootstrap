@@ -6,9 +6,12 @@ import UIKit
 /// when the screen goes away, when the app is backgrounded, and when the lock closes.
 struct VoiceStudioView: View {
     @ObservedObject var bridge: StudioBridge
+    /// Opened as a sheet from the chat's voice panel, and pushed from the settings tab.
+    var presentedAsSheet = false
 
     @StateObject private var model = VoiceStudioModel()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         Form {
@@ -50,7 +53,10 @@ struct VoiceStudioView: View {
         }
         .navigationTitle("Röstskyddsstudio")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarLeading) { BurnButton() } }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) { BurnButton() }
+            if presentedAsSheet { ToolbarItem(placement: .topBarTrailing) { Button("Klar") { dismiss() } } }
+        }
         // Only one capture pipeline may hold the audio session, so the chat's is emptied on the way in.
         .onAppear { bridge.purgeAllAudio() }
         .onDisappear { model.discard() }

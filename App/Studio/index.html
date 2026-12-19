@@ -284,6 +284,8 @@ body[data-theme="dark"] .phone{background:linear-gradient(140deg,#5B5955 0%,#2E2
 .vs-profiles button{all:unset;box-sizing:border-box;display:flex;align-items:center;justify-content:center;height:30px;border-radius:9px;font-size:11px;font-weight:650;color:#A7B8B0;cursor:pointer;transition:transform .1s ease,background .15s,color .15s;-webkit-tap-highlight-color:transparent}
 .vs-profiles button:active{transform:scale(.93)}
 .vs-profiles button[aria-checked="true"]{background:var(--emerald-2);color:#041A11;font-weight:750;box-shadow:0 2px 8px rgba(19,185,125,.35)}
+.vs-studio{position:relative;display:block;width:100%;margin-top:8px;min-height:44px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);color:#A7B8B0;font-size:12px;font-weight:650;transition:transform .1s ease,background .15s}
+.vs-studio:active{transform:scale(.97);background:rgba(255,255,255,.12)}
 .vs-review{position:relative;display:none;grid-template-columns:1fr 1fr 1.25fr;gap:8px;margin-top:14px}
 .vs[data-s="review"] .vs-review{display:grid}
 .vs-rev-btn{all:unset;box-sizing:border-box;height:54px;border-radius:15px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;font-weight:700;cursor:pointer;transition:transform .1s ease,filter .1s ease;-webkit-tap-highlight-color:transparent}
@@ -453,6 +455,7 @@ body>.toolbar,.hint,.stage::before{display:none!important}
     <button type="button" role="radio" data-prof="dimma" aria-checked="true">Dimma</button>
     <button type="button" role="radio" data-prof="ren" aria-checked="false">Ren</button>
   </div>
+  <button type="button" class="vs-studio" id="vsStudioBtn">Öppna röstskyddsstudion</button>
   <div class="vs-review" id="vsReview">
     <button type="button" class="vs-rev-btn play-clip" id="vsPlayBtn"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><span>Lyssna</span></button>
     <button type="button" class="vs-rev-btn discard" id="vsDiscardBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg><span>Kasta</span></button>
@@ -1065,7 +1068,10 @@ $('#backBtn').addEventListener('click', () => {
   toast('3 olästa chattar', I.info);
 });
 $('#contactBtn').addEventListener('click', () => {
-  window.webkit?.messageHandlers?.rabbitIdentity?.postMessage({ action: 'openIdentity' });
+  // Namnet och avataren i headern öppnar kontaktkortet. Utan aktiv kontakt finns inget kort att
+  // öppna, och då är identitetsvyn rätt ställe.
+  const action = window.rabbitActiveContactID ? 'openContactCard' : 'openIdentity';
+  window.webkit?.messageHandlers?.rabbitIdentity?.postMessage({ action });
 });
 let hasActivePeer = false, relaySeq = 0;
 const relayPending = {}, seenEnvelopes = new Set();
@@ -1131,6 +1137,10 @@ burnBtn.addEventListener('pointerdown', burnDown);
 burnBtn.addEventListener('pointerup', burnUp);
 burnBtn.addEventListener('pointercancel', burnUp);
 burnBtn.addEventListener('pointerleave', burnUp);
+
+$('#vsStudioBtn').addEventListener('click', () => {
+  window.webkit?.messageHandlers?.rabbitIdentity?.postMessage({ action: 'openVoiceStudio' });
+});
 
 /* ---------- Seed ---------- */
 function seed() {

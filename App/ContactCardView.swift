@@ -6,6 +6,9 @@ import CoreImage.CIFilterBuiltins
 /// Detaljsida per kontakt. Reached from the contact list and from the contact's name in the chat.
 struct ContactCardView: View {
     let contactID: String
+    /// Shown as a sheet from the chat header, and pushed from the contact list. The sheet needs its
+    /// own way out; the pushed one already has the navigation bar's.
+    var presentedAsSheet = false
     @ObservedObject var store: ContactStore = .shared
     @ObservedObject var profiles: ProfileStore = .shared
     @Environment(\.dismiss) private var dismiss
@@ -24,7 +27,10 @@ struct ContactCardView: View {
         }
         .navigationTitle("Kontaktkort")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarLeading) { BurnButton() } }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) { BurnButton() }
+            if presentedAsSheet { ToolbarItem(placement: .topBarTrailing) { Button("Klar") { dismiss() } } }
+        }
     }
 
     private func card(_ contact: TrustedContact) -> some View {
