@@ -193,7 +193,7 @@ final class StudioBridge: ObservableObject {
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8) else { return }
-        webView?.evaluateJavaScript("window.rabbitNativeEvent(\(json))", completionHandler: nil)
+        webView?.evaluateJavaScript("window.\((payload["event"] as? String ?? "").hasPrefix("audio") ? "rabbitNativeAudioEvent" : "rabbitNativeEvent")(\(json))", completionHandler: nil)
     }
 }
 
