@@ -100,6 +100,16 @@ final class AudioPipeline {
         return clip
     }
     func play(_ clip: Clip) throws { try playback.play(samples: clip.samples, rate: clip.rate) }
+
+    /// ETAPP 16: play from a point inside the clip, which is what scrubbing needs. The slice is made
+    /// here rather than in the player, so the player keeps its one job and the clip itself is never
+    /// mutated by being listened to.
+    func play(_ clip: Clip, from fraction: Double) throws {
+        let safe = max(0, min(1, fraction))
+        let start = min(Int(Double(clip.samples.count) * safe), clip.samples.count)
+        guard start < clip.samples.count else { return }
+        try playback.play(samples: Array(clip.samples[start...]), rate: clip.rate)
+    }
     func stopPlayback() { playback.stop() }
     func cancel() {
         generation &+= 1

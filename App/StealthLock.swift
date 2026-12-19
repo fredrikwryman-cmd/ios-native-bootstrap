@@ -60,6 +60,16 @@ final class InMemoryStealthStore: SecureKeyValueStore {
 
 /// The arithmetic behind the hold, kept free of SwiftUI and of timers so the thresholds can be tested
 /// rather than eyeballed.
+/// ETAPP 16: TILLFÄLLIG UTVECKLINGSLUCKA. Öppnar låset utan gest, så att ingen kan låsa ut sig själv
+/// medan appen byggs ut. Detta är en verklig säkerhetslucka: den som får tag i telefonen kan öppna
+/// skalet med ett tryck. Den ska stå på false före lansering, och raden nedan är det enda som behöver
+/// ändras för att stänga den.
+enum DevUnlock {
+    static let enabled = true
+    /// Knappens text, på ett ställe så att den är lätt att hitta när luckan ska bort.
+    static let title = "Dev: Lås upp"
+}
+
 enum BurnCountdown {
     /// A press shorter than this is a tap, and a tap seals the app.
     static let shortPress: TimeInterval = 0.3
@@ -79,24 +89,45 @@ enum BurnCountdown {
         return .cancelled
     }
 
-    /// 5 at the start, then 4, 3, 2, 1 and finally 0 at the moment of the burn.
+    /// ETAPP 16: the visual beat. Slightly shorter than a second so each new digit lands just before
+    /// the second it stands for runs out, which is what makes the count feel driven rather than
+    /// delayed. It governs the ring and the digits only: the burn itself still happens at `total`, and
+    /// the digit is clamped so it cannot show 0 one instant early.
+    static let beat: TimeInterval = 0.99
+
+    /// 5 at the start, then 4, 3, 2, 1, and 0 only once the full five seconds have actually passed.
     static func secondsLeft(elapsed: TimeInterval) -> Int {
         guard elapsed > 0 else { return Int(total) }
-        return max(0, Int(total) - Int(elapsed.rounded(.down)))
+        if elapsed >= total { return 0 }
+        // Never 0 before the burn: the beat is shorter than a second, so counting on the beat alone
+        // would put a 0 on screen while the finger could still save everything.
+        return max(1, Int(total) - Int((elapsed / beat).rounded(.down)))
     }
 
-    /// One full revolution of the ring per second.
+    /// The ring refills and empties linearly within each beat, and stands full at the end.
     static func ringProgress(elapsed: TimeInterval) -> Double {
         guard elapsed > 0 else { return 0 }
         if elapsed >= total { return 1 }
-        return elapsed - elapsed.rounded(.down)
+        let within = elapsed.truncatingRemainder(dividingBy: beat)
+        return within / beat
     }
 
-    /// How many whole seconds have gone by, which is also how many haptic pulses should have fired.
+    /// How many beats have gone by, which is also how many haptic pulses should have fired. Capped at
+    /// the five digits, so the final pulse at 0 is counted once and not again.
     static func pulses(elapsed: TimeInterval) -> Int {
         guard elapsed > 0 else { return 0 }
-        return min(Int(total), Int(elapsed.rounded(.down)))
+        if elapsed >= total { return Int(total) }
+        return min(Int(total), Int((elapsed / beat).rounded(.down)))
     }
+
+    /// ETAPP 16: how long the shockwave takes to travel out and fade. The destruction itself does not
+    /// wait for it; this is only how long the overlay stays up to show what already happened.
+    static let shockwaveDuration: TimeInterval = 0.9
+    /// How far the shockwave ring expands before it is gone.
+    static let shockwaveScale: Double = 1.9
+
+    /// Whether the overlay has reached the moment of the burn: full glow, the word, the shockwave.
+    static func hasDetonated(elapsed: TimeInterval) -> Bool { elapsed >= total }
 
     /// The ring is hidden for a tap, so a quick press does not flash a countdown at the user.
     static func showsRing(elapsed: TimeInterval) -> Bool { elapsed >= shortPress }
@@ -239,6 +270,15 @@ final class StealthLock: ObservableObject {
     func onUnlock(_ handler: @escaping () -> Void) { unlockHandlers.append(handler) }
 
     // MARK: Locking
+
+    /// ETAPP 16: opens the lock without a gesture. Does nothing at all when the switch is off, so the
+    /// shipped build has no such path even if a button somewhere still calls it.
+    @discardableResult
+    func devUnlock() -> Bool {
+        guard DevUnlock.enabled, isLocked else { return false }
+        unlock()
+        return true
+    }
 
     func lock() {
         guard !isLocked else { return }

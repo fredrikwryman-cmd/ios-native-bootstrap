@@ -391,9 +391,18 @@ body>.toolbar,.hint,.stage::before{display:none!important}
 .burn.arming{background:rgba(229,72,77,.18)!important;transform:scale(.9)}
 
 /* Del A punkt 3: the composer sits on the bottom edge, with only the home-indicator inset below it,
-   instead of the demo's fixed 22 px strip. */
+   instead of the demo's fixed 22 px strip.
+   ETAPP 16 punkt 3: webbvyn sträcker sig nu ända ned till skärmkanten, så allt under fältet är sidans
+   eget. Chattytan målas hela vägen ned och fältet hålls undan från hemindikatorn med inset-paddingen
+   i stället för med en marginal som lämnade en remsa i en annan färg efter sig. */
+.app,.screen,.chat{background:var(--chat)!important}
+.chat{padding-bottom:calc(env(safe-area-inset-bottom, 0px) + 96px)!important}
 .composer{bottom:0!important;left:12px!important;right:12px!important;
   margin-bottom:calc(env(safe-area-inset-bottom, 0px) + 6px)!important}
+/* Ett lager i chattytans färg bakom hemindikatorn, så att inget av fönstret bakom webbvyn kan synas
+   som en kant om sidan skulle ritas en bildruta för sent. */
+.app::after{content:"";position:absolute;left:0;right:0;bottom:0;height:env(safe-area-inset-bottom, 0px);
+  background:var(--chat);pointer-events:none;z-index:5}
 .sheet{top:0!important}
 </style>
 </head>
@@ -573,7 +582,9 @@ tick(); setInterval(tick, 15000);
 function setTheme(t) {
   document.body.dataset.theme = t; screen.dataset.theme = t;
   $$('[data-theme-btn]').forEach(b => b.setAttribute('aria-pressed', b.dataset.themeBtn === t));
+  /* Demons egen temaväxlare är dold i appen, så indikatorn finns inte där och får inte antas finnas. */
   const active = $(`[data-theme-btn="${t}"]`), ind = $('#segInd');
+  if (!active || !ind) return;
   ind.style.width = active.offsetWidth + 'px';
   ind.style.transform = `translateX(${active.offsetLeft - 3}px)`;
 }
@@ -1276,8 +1287,23 @@ window.rabbitNativeWipeDOM = wipeDOM;
    plus det som ligger kvar krypterat i kön. */
 window.rabbitNativeReloadChat = () => { wipeDOM(); seed(); triggerRelaySync(); };
 
+/* ETAPP 16: appen bestämmer temat, inte sidan. Det native skickar ar redan upplöst till ljust eller
+   mörkt, även när användaren valt "Följ iOS", eftersom en webbvy inuti en app inte kan veta vad det
+   valet landade på. Utan app gäller webbläsarens eget läge, sa demon i en vanlig flik beter sig som
+   förut. */
+let nativeTheme = null;
+window.rabbitNativeSetTheme = t => {
+  nativeTheme = (t === 'dark') ? 'dark' : 'light';
+  setTheme(nativeTheme);
+};
+const isNativeHost = Boolean(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rabbitIdentity);
 const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches;
-requestAnimationFrame(() => { setTheme(prefersDark ? 'dark' : 'light'); fit(); });
+requestAnimationFrame(() => {
+  /* Ljust som standard i appen. Native hinner nästan alltid före med sitt besked, men om det dröjer
+     ska sidan inte blinka till i mörkt forst. */
+  setTheme(nativeTheme || (isNativeHost ? 'light' : (prefersDark ? 'dark' : 'light')));
+  fit();
+});
 seed();
 </script>
 </body>

@@ -104,6 +104,39 @@ enum AvatarChoice: Codable, Equatable {
     case custom
 }
 
+/// ETAPP 16: appens utseende. Ljust är standard vid första start. Rena värden utan SwiftUI, så att
+/// standardvalet går att testa i ett kommandoradsbygge; vyerna översätter till ColorScheme.
+enum AppTheme: String, Codable, CaseIterable, Identifiable, Equatable {
+    case light, dark, system
+
+    /// Vad en app utan sparat val ska visa. Beslutet ligger här, på ett ställe, i stället för utspritt
+    /// i varje vy som råkar behöva det.
+    static let fallback: AppTheme = .light
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .light: return "Ljust"
+        case .dark: return "Mörkt"
+        case .system: return "Följ iOS"
+        }
+    }
+
+    /// true = mörkt, false = ljust, nil = låt iOS bestämma. Webbvyn kan inte be om "följ iOS" på egen
+    /// hand, så den får det upplösta värdet från SwiftUI i stället för att gissa själv.
+    var prefersDark: Bool? {
+        switch self {
+        case .light: return false
+        case .dark: return true
+        case .system: return nil
+        }
+    }
+
+    /// Vad webbvyns data-theme ska stå på när iOS-läget redan är upplöst till ljust eller mörkt.
+    static func webToken(dark: Bool) -> String { dark ? "dark" : "light" }
+}
+
 struct Profile: Codable, Equatable {
     var alias: String
     var avatar: AvatarChoice
@@ -116,8 +149,12 @@ struct Profile: Codable, Equatable {
     /// so a profile stored before Etapp 15 still decodes instead of being thrown away and replaced with
     /// a fresh one, which would silently take the user's alias and avatar with it.
     var coverTraffic: Bool?
+    /// ETAPP 16: valt tema. Optional av samma skäl som coverTraffic: en profil sparad före Etapp 16
+    /// ska avkodas, inte kastas. Saknas valet gäller Ljust.
+    var theme: AppTheme?
 
     var usesCoverTraffic: Bool { coverTraffic ?? false }
+    var appTheme: AppTheme { theme ?? AppTheme.fallback }
 
     static func fresh() -> Profile {
         Profile(alias: "",
@@ -125,7 +162,8 @@ struct Profile: Codable, Equatable {
                 showsOnlineStatus: false,
                 defaultBurn: .fiveMinutes,
                 dropCode: DropCode.generate(),
-                coverTraffic: false)
+                coverTraffic: false,
+                theme: AppTheme.fallback)
     }
 }
 
@@ -189,6 +227,7 @@ final class ProfileStore: ObservableObject {
     func setAvatar(_ choice: AvatarChoice) { profile.avatar = choice; persist() }
     func setShowsOnlineStatus(_ on: Bool) { profile.showsOnlineStatus = on; persist() }
     func setCoverTraffic(_ on: Bool) { profile.coverTraffic = on; persist() }
+    func setTheme(_ theme: AppTheme) { profile.theme = theme; persist() }
     func setDefaultBurn(_ burn: BurnAfterReading) { profile.defaultBurn = burn; persist() }
 
     func rollDropCode() {

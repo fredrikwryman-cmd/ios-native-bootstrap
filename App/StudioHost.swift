@@ -184,6 +184,22 @@ final class StudioBridge: ObservableObject {
     private var relayFetching = false
 
     private(set) var chatActive = false
+    /// Det upplösta temat, satt av vyn som känner till både valet och systemets läge.
+    private(set) var resolvedDark = false
+
+    func setResolvedDark(_ dark: Bool) {
+        resolvedDark = dark
+        pushTheme(dark: dark)
+    }
+
+    /// ETAPP 16: webbvyn kan inte be om "följ iOS" själv, så den får det redan upplösta värdet. Skickas
+    /// både när chatten visas och när temat eller systemets läge ändras, så att sidan aldrig står kvar i
+    /// ett tema användaren lämnat.
+    func pushTheme(dark: Bool) {
+        let token = AppTheme.webToken(dark: dark)
+        webView?.evaluateJavaScript("window.rabbitNativeSetTheme && window.rabbitNativeSetTheme('\(token)');",
+                                    completionHandler: nil)
+    }
 
     func setChatActive(_ active: Bool) {
         chatActive = active
@@ -624,6 +640,7 @@ struct StudioRoot: View {
     @StateObject private var dropInbox = DropInboxModel()
     @ObservedObject private var store = ContactStore.shared
     @ObservedObject private var lock = StealthLock.shared
+    @ObservedObject private var profiles = ProfileStore.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var blocked = UIScreen.main.isCaptured
     @State private var installedSecurityHandlers = false
@@ -663,6 +680,16 @@ struct StudioRoot: View {
         .sheet(item: $bridge.reader, onDismiss: { bridge.readerDismissed() }) { route in NativeNoteReader(url: route.url) { outcome in bridge.outcome(route.id, generation: route.generation, outcome) } }
         .sheet(item: $bridge.contactCard) { route in NavigationStack { ContactCardView(contactID: route.id, presentedAsSheet: true) } }
         .sheet(isPresented: $bridge.showVoiceStudio) { NavigationStack { VoiceStudioView(bridge: bridge, presentedAsSheet: true) } }
+        // ETAPP 16: temat läggs på hela trädet, låsskärmen och överläggen inräknade. nil betyder "följ
+        // iOS", vilket är precis vad preferredColorScheme gör utan ett värde.
+        .preferredColorScheme(colorScheme)
+    }
+
+    /// Valet översatt till SwiftUI. Ligger här och inte i AppTheme, så att profilen kan testas i ett
+    /// kommandoradsbygge utan SwiftUI.
+    private var colorScheme: ColorScheme? {
+        guard let dark = profiles.profile.appTheme.prefersDark else { return nil }
+        return dark ? .dark : .light
     }
 
     private var tabs: some View {
@@ -767,6 +794,9 @@ private struct StudioWebView: UIViewRepresentable {
         }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             bridge.pushIdentityState()
+            // Innan sidan vet något annat ritar den sitt standardtema. Det här är det första den får
+            // veta om användarens val, så det måste ske direkt när dokumentet är klart.
+            bridge.pushTheme(dark: bridge.resolvedDark)
         }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -831,9 +861,35 @@ struct StudioChatScreen: View {
     @ObservedObject var bridge: StudioBridge
     let contact: TrustedContact
     var onClose: (() -> Void)? = nil
+    /// Det faktiska läget efter preferredColorScheme, inte valet: "Följ iOS" ska ge samma färg här som
+    /// i webbvyn, och det är bara det upplösta värdet som vet vilken.
+    @Environment(\.colorScheme) private var scheme
+
+    /// Samma färg som sidans chattyta, --chat i index.html. Står här för att den ligger bakom en
+    /// genomskinlig webbvy: varje avvikelse syns som en kant.
+    static func surface(dark: Bool) -> Color {
+        dark ? Color(red: 0.024, green: 0.063, blue: 0.047) : Color(red: 0.933, green: 0.965, blue: 0.945)
+    }
+
     var body: some View {
         // Del A punkt 1: the chat draws its own compact header, so SwiftUI's bar is hidden entirely.
-        // With the bar gone, the back button and the contact name live in the web header instead.
-        StudioWebView(bridge: bridge).background(Color(uiColor: .systemBackground)).toolbar(.hidden, for: .navigationBar).toolbar(.hidden, for: .tabBar).onAppear { bridge.onCloseChat = onClose; bridge.setChatActive(true); ContactStore.shared.selectedContactID = contact.id; bridge.pushIdentityState() }.onDisappear { bridge.setChatActive(false); bridge.purgeAllAudio() }
+        // ETAPP 16 punkt 3: webbvyn går ända ned till skärmkanten och bakgrunden bakom den är sidans
+        // egen chattyta, inte systemets vita. Tidigare slutade vyn ovanför hemindikatorn och fönstrets
+        // bakgrund lyste igenom som en vit klack under inmatningsfältet. Sidan håller själv undan för
+        // hemindikatorn med env(safe-area-inset-bottom), så fältet ligger kvar där det ska.
+        StudioWebView(bridge: bridge)
+            .background(StudioChatScreen.surface(dark: scheme == .dark))
+            .ignoresSafeArea(.container, edges: .bottom)
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbar(.hidden, for: .tabBar)
+            .onAppear {
+                bridge.onCloseChat = onClose
+                bridge.setChatActive(true)
+                ContactStore.shared.selectedContactID = contact.id
+                bridge.pushIdentityState()
+                bridge.setResolvedDark(scheme == .dark)
+            }
+            .onChange(of: scheme) { _, now in bridge.setResolvedDark(now == .dark) }
+            .onDisappear { bridge.setChatActive(false); bridge.purgeAllAudio() }
     }
 }

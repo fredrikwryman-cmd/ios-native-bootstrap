@@ -37,13 +37,13 @@ struct VoiceStudioView: View {
             }
 
             Section {
-                recordButton
+                // ETAPP 16: hela inspelningen och förhandslyssningen ligger i widgeten. Raderingen står
+                // kvar som en egen rad, eftersom en knapp som nollställer ljudbufferten inte ska vara
+                // något man råkar svepa fram.
+                VoiceMemoWidget(model: model)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 8, bottom: 14, trailing: 8))
                 if model.hasClip {
-                    Button { model.playBack() } label: { Label("Lyssna igen", systemImage: "play.circle") }
                     Button("Radera testklippet", role: .destructive) { model.discard() }
-                }
-                if let status = model.status {
-                    Text(status).font(.caption).foregroundStyle(model.failed ? .orange : .secondary)
                 }
             } header: {
                 Text("Testfras")
@@ -63,33 +63,6 @@ struct VoiceStudioView: View {
         .onChange(of: scenePhase) { _, phase in if phase != .active { model.discard() } }
     }
 
-    private var recordButton: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                Circle().fill(model.isRecording ? Color.green : Color.green.opacity(0.16))
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(model.isRecording ? .white : .green)
-            }
-            .frame(width: 44, height: 44)
-            .scaleEffect(model.isRecording ? 1.12 : 1)
-            .animation(.spring(response: 0.3, dampingFraction: 0.7), value: model.isRecording)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.isRecording ? "Spelar in…" : "Håll inne för att spela in").font(.subheadline)
-                Text("Säg till exempel: \"Det här är min röst genom \(VoiceStudioModel.title(model.profile)).\"")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in model.beginRecording() }
-                .onEnded { _ in model.endRecording() }
-        )
-        .accessibilityLabel("Spela in testfras")
-    }
 }
 
 @MainActor
@@ -99,9 +72,31 @@ final class VoiceStudioModel: ObservableObject {
     @Published private(set) var hasClip = false
     @Published private(set) var status: String?
     @Published private(set) var failed = false
+    /// ETAPP 16: en nivå per 1/12 sekund, hela tagningen, även det som rullat av remsans vänsterkant.
+    @Published private(set) var levels: [Float] = []
+    /// Samma tagning hopslagen till pillens staplar.
+    @Published private(set) var compressed: [Float] = []
+    @Published private(set) var elapsed: TimeInterval = 0
+    @Published private(set) var isPlaying = false
+    /// 0 till 1 genom klippet. Driver både playheadet och vilka staplar som färgats.
+    @Published private(set) var playProgress: Double = 0
+
+    /// Vad timern visar: inspelningens längd medan den pågår, och 0:00.0 så fort tagningen är klar, så
+    /// att siffran rullar tillbaka samtidigt som staplarna faller ihop.
+    var displayTime: TimeInterval { isRecording ? elapsed : 0 }
 
     private let pipeline = AudioPipeline()
     private var clip: AudioPipeline.Clip?
+    private var peak: Float = 0
+    private var sampler: Timer?
+    private var progressTimer: Timer?
+    private var playStarted: Date?
+    private var playFrom: Double = 0
+
+    private var clipDuration: TimeInterval {
+        guard let clip, clip.rate > 0 else { return 0 }
+        return Double(clip.samples.count) / clip.rate
+    }
 
     static func title(_ profile: AudioEgressGate.Profile) -> String {
         switch profile {
@@ -131,10 +126,37 @@ final class VoiceStudioModel: ObservableObject {
 
     func beginRecording() {
         guard !isRecording else { return }
+        stopPlayback()
         isRecording = true
         failed = false
         status = nil
         discardClipOnly()
+        levels = []
+        elapsed = 0
+        peak = 0
+        // ETAPP 16: ljudmotorn rapporterar per buffert, långt oftare än tolv gånger i sekunden. Den
+        // högsta nivån mellan två avläsningar sparas och läses av på takt, så remsan får exakt tolv
+        // staplar per sekund oavsett hur stora buffertarna råkar vara.
+        pipeline.onLevel = { [weak self] rms in
+            // Kommer från ljudtråden, därför en hopp till huvudaktören i stället för assumeIsolated.
+            Task { @MainActor in
+                guard let self else { return }
+                self.peak = max(self.peak, rms)
+            }
+        }
+        let started = Date()
+        let tick = Timer(timeInterval: 1.0 / Double(VoiceMemoWaveform.samplesPerSecond), repeats: true) { [weak self] _ in
+            // Timern ligger på huvudkörslingan, så det här ÄR huvudtråden. assumeIsolated i stället för
+            // en Task: en asynkron hopp hit skulle göra takten ojämn, och takten är hela poängen.
+            MainActor.assumeIsolated {
+                guard let self, self.isRecording else { return }
+                self.levels.append(self.peak)
+                self.peak = 0
+                self.elapsed = Date().timeIntervalSince(started)
+            }
+        }
+        sampler = tick
+        RunLoop.main.add(tick, forMode: .common)
         Task {
             do {
                 try await pipeline.start(profile: profile)
@@ -151,15 +173,19 @@ final class VoiceStudioModel: ObservableObject {
     func endRecording() {
         guard isRecording else { return }
         isRecording = false
+        stopSampler()
         do {
             let committed = try pipeline.commit()
             clip = committed
+            // ETAPP 16: hela tagningen slås ihop en gång, här, och inte om vid varje omritning.
+            compressed = VoiceMemoWaveform.compress(levels)
             hasClip = true
+            playProgress = 0
             status = String(format: "%.1f sekunder genom %@.",
                             Double(committed.samples.count) / max(committed.rate, 1),
                             Self.title(committed.profile))
             failed = false
-            try pipeline.play(committed)
+            play(from: 0)
         } catch {
             discardClipOnly()
             failed = true
@@ -167,23 +193,91 @@ final class VoiceStudioModel: ObservableObject {
         }
     }
 
-    func playBack() {
-        guard let clip else { return }
+    /// ETAPP 16: spelar från en punkt i klippet. Playheadet drivs av en egen klocka mot klippets kända
+    /// längd: uppspelningen själv rapporterar ingen position, så det här är en mätning av tid, inte av
+    /// var nålen faktiskt står. Skillnaden är försumbar för ett klipp på några sekunder.
+    func play(from fraction: Double) {
+        guard let clip, clipDuration > 0 else { return }
         failed = false
-        do { try pipeline.play(clip) } catch { failed = true; status = "Uppspelningen misslyckades." }
+        let safe = max(0, min(1, fraction))
+        do {
+            try pipeline.play(clip, from: safe)
+        } catch {
+            failed = true
+            status = "Uppspelningen misslyckades."
+            return
+        }
+        playFrom = safe
+        playProgress = safe
+        isPlaying = true
+        playStarted = Date()
+        startProgressTimer()
+    }
+
+    /// Dra i pillen: nålen flyttas med fingret utan att starta om ljudet för varje stapel.
+    func scrub(to fraction: Double) {
+        guard hasClip else { return }
+        if isPlaying { pipeline.stopPlayback(); isPlaying = false; stopProgressTimer() }
+        playProgress = max(0, min(1, fraction))
+    }
+
+    func stopPlayback() {
+        pipeline.stopPlayback()
+        isPlaying = false
+        stopProgressTimer()
     }
 
     func discard() {
-        pipeline.stopPlayback()
+        stopPlayback()
+        stopSampler()
         pipeline.cancel()
+        pipeline.onLevel = nil
         discardClipOnly()
         isRecording = false
         status = nil
+        levels = []
+        elapsed = 0
+        peak = 0
+    }
+
+    private func startProgressTimer() {
+        stopProgressTimer()
+        let tick = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let started = self.playStarted, self.clipDuration > 0 else { return }
+                let played = Date().timeIntervalSince(started) / self.clipDuration
+                let at = self.playFrom + played
+                if at >= 1 {
+                    self.playProgress = 1
+                    self.isPlaying = false
+                    self.stopProgressTimer()
+                } else {
+                    self.playProgress = at
+                }
+            }
+        }
+        progressTimer = tick
+        RunLoop.main.add(tick, forMode: .common)
+    }
+
+    private func stopProgressTimer() {
+        progressTimer?.invalidate()
+        progressTimer = nil
+        playStarted = nil
+    }
+
+    private func stopSampler() {
+        sampler?.invalidate()
+        sampler = nil
     }
 
     private func discardClipOnly() {
+        // Nollställs på plats innan referensen släpps: en kopia skulle dela bufferten tills den skrevs
+        // till, så att nollställa kopian vore att nollställa fel minne.
         clip?.zeroize()
         clip = nil
         hasClip = false
+        compressed = []
+        playProgress = 0
     }
 }

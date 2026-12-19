@@ -73,6 +73,23 @@ struct SettingsView: View {
                     Text("Ingen trafik går ut förrän kretsen är klar. Appen faller aldrig tillbaka på en direkt anslutning.")
                 }
 
+                // ETAPP 16: temat. Ljust är standard; "Följ iOS" finns för den som hellre låter systemet
+                // bestämma, men är inte standard, eftersom en app som byter utseende av sig själv är en
+                // app vars utseende användaren inte valt.
+                Section {
+                    Picker("Tema", selection: Binding(get: { profiles.profile.appTheme },
+                                                      set: { profiles.setTheme($0) })) {
+                        ForEach(AppTheme.allCases) { theme in
+                            Text(theme.title).tag(theme)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("Utseende")
+                } footer: {
+                    Text("Gäller hela appen, chattvyn inräknad.")
+                }
+
                 // ETAPP 15: cover traffic. The switch is the user's; the pauses are not, and the status
                 // line says which of the two is keeping it quiet so the switch never lies about what is
                 // happening on the wire.

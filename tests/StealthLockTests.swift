@@ -254,8 +254,20 @@ struct StealthLockTests {
 
         // One full revolution per second.
         precondition(BurnCountdown.ringProgress(elapsed: 0) == 0, "FAIL: the ring starts empty")
-        precondition(abs(BurnCountdown.ringProgress(elapsed: 0.5) - 0.5) < 0.0001, "FAIL: half a turn at half a second")
-        precondition(abs(BurnCountdown.ringProgress(elapsed: 2.5) - 0.5) < 0.0001, "FAIL: the ring resets every second")
+        // ETAPP 16: en varv per TAKT, inte per sekund. Takten ar 0,99 s, sa halva varvet ligger pa
+        // halva takten och inte pa halva sekunden.
+        let halfBeat = BurnCountdown.beat / 2
+        precondition(abs(BurnCountdown.ringProgress(elapsed: halfBeat) - 0.5) < 0.01,
+                     "FAIL: half a turn at half a beat")
+        precondition(abs(BurnCountdown.ringProgress(elapsed: BurnCountdown.beat * 2 + halfBeat) - 0.5) < 0.01,
+                     "FAIL: the ring resets every beat")
+        // Ringen ligger alltid inom varvet, hela nedrakningen igenom.
+        var ringAt = 0.0
+        while ringAt < BurnCountdown.total {
+            let turn = BurnCountdown.ringProgress(elapsed: ringAt)
+            precondition(turn >= 0 && turn <= 1, "FAIL: ringen gick utanfor sitt varv vid \(ringAt) s")
+            ringAt += 1.0 / 60.0
+        }
         precondition(BurnCountdown.ringProgress(elapsed: 5.0) == 1, "FAIL: the ring is full at the burn")
 
         precondition(BurnCountdown.pulses(elapsed: 0) == 0, "FAIL: no pulse before the first second")
@@ -372,8 +384,175 @@ struct StealthLockTests {
                      "FAIL: an oversized drop is refused")
         precondition(DropEnvelope.key(forCode: "nope") == nil, "FAIL: an invalid code yields no key")
 
+
+        // ---------- ETAPP 16: temat, vagformen och nedrakningens takt ----------
+
+        // Temat. Ljust ar standard vid forsta start, och standardvardet star pa ETT stalle.
+        precondition(AppTheme.fallback == .light, "FAIL: ljust ska vara appens standardtema")
+        precondition(Profile.fresh().appTheme == .light, "FAIL: en ny profil ska starta i ljust tema")
+        precondition(AppTheme.allCases.count == 3, "FAIL: temavaljaren ska ha tre val")
+        precondition(AppTheme.allCases.contains(.light) && AppTheme.allCases.contains(.dark)
+                     && AppTheme.allCases.contains(.system), "FAIL: valen ar ljust, morkt och folj iOS")
+        precondition(AppTheme.light.prefersDark == false, "FAIL: ljust ar inte morkt")
+        precondition(AppTheme.dark.prefersDark == true, "FAIL: morkt ar morkt")
+        precondition(AppTheme.system.prefersDark == nil, "FAIL: folj iOS avgors av systemet, inte av appen")
+        precondition(AppTheme.webToken(dark: true) == "dark" && AppTheme.webToken(dark: false) == "light",
+                     "FAIL: webbvyns tema-token ska vara dark eller light")
+
+        // En profil som sparades fore Etapp 16 saknar tema-faltet. Den ska avkodas och falla till
+        // ljust, inte kastas och ersattas av en ny profil som tappar alias och avatar.
+        // JSON:en byggs ur en riktig profil som sedan far tema-faltet borttaget, i stallet for en
+        // handskriven strang: en handskriven strang skulle testa min bild av formatet och inte formatet.
+        let seedStore = InMemoryStealthStore()
+        let seeded = ProfileStore(store: seedStore)
+        seeded.setAlias("Gammal")
+        seeded.setAvatar(.builtIn(3))
+        seeded.setTheme(.dark)
+        let seededData = seedStore.read(ProfileStore.account)!
+        var fields = try! JSONSerialization.jsonObject(with: seededData) as! [String: Any]
+        precondition(fields["theme"] != nil, "FAIL: temat ska finnas i den sparade profilen innan det tas bort")
+        fields.removeValue(forKey: "theme")
+        let legacyStore = InMemoryStealthStore()
+        legacyStore.write(try! JSONSerialization.data(withJSONObject: fields), account: ProfileStore.account)
+        let legacy = ProfileStore(store: legacyStore)
+        precondition(legacy.profile.alias == "Gammal", "FAIL: en profil utan tema-falt ska avkodas, inte kastas")
+        precondition(legacy.profile.avatar == .builtIn(3), "FAIL: avataren ska overleva en profil utan tema")
+        precondition(legacy.profile.theme == nil, "FAIL: faltet ska verkligen saknas i provet")
+        precondition(legacy.profile.appTheme == .light, "FAIL: en profil utan tema ska visa ljust")
+
+        // Valet overlever en omstart.
+        let themeStore = InMemoryStealthStore()
+        let themed = ProfileStore(store: themeStore)
+        precondition(themed.profile.appTheme == .light, "FAIL: forsta start ska vara ljus")
+        themed.setTheme(.dark)
+        precondition(ProfileStore(store: themeStore).profile.appTheme == .dark, "FAIL: temavalet ska sparas")
+        themed.setTheme(.system)
+        precondition(ProfileStore(store: themeStore).profile.appTheme == .system, "FAIL: folj iOS ska sparas")
+
+        // Vagformens klocka: m:ss.t, med tiondelar.
+        precondition(VoiceMemoWaveform.clock(0) == "0:00.0", "FAIL: klockan ska starta pa 0:00.0")
+        precondition(VoiceMemoWaveform.clock(-3) == "0:00.0", "FAIL: negativ tid ska visas som noll")
+        precondition(VoiceMemoWaveform.clock(0.4) == "0:00.4", "FAIL: tiondelar ska synas")
+        precondition(VoiceMemoWaveform.clock(9.95) == "0:09.9", "FAIL: tiondelen ska huggas av, inte avrundas upp")
+        precondition(VoiceMemoWaveform.clock(61.2) == "1:01.2", "FAIL: minuter och sekunder ska separeras")
+        precondition(VoiceMemoWaveform.clock(600) == "10:00.0", "FAIL: tio minuter ska visas")
+
+        // Tolv staplar i sekunden, och remsan ar bred nog for over trettio av dem.
+        precondition(VoiceMemoWaveform.samplesPerSecond == 12, "FAIL: tolv niravlasningar per sekund")
+        precondition(VoiceMemoWaveform.playbackBars == 30, "FAIL: pillen ska ha trettio staplar")
+        precondition(VoiceMemoWaveform.stripWidth == 252 && VoiceMemoWaveform.stripHeight == 60,
+                     "FAIL: remsan ska vara 252 x 60 punkter")
+        precondition(VoiceMemoWaveform.barStep == 6.5, "FAIL: remsan ska rulla 6,5 punkter per stapel")
+        precondition(VoiceMemoWaveform.visibleBars == Int(252.0 / 6.5),
+                     "FAIL: antalet synliga staplar foljer av bredden och steget")
+
+        // Ihopslagningen ger alltid exakt trettio staplar, ocksa fran ingenting och fran for fa.
+        precondition(VoiceMemoWaveform.compress([]).count == 30, "FAIL: en tom tagning ger anda trettio staplar")
+        precondition(VoiceMemoWaveform.compress([]).allSatisfy { $0 == 0 },
+                     "FAIL: en tom tagning ska ge tysta staplar")
+        precondition(VoiceMemoWaveform.compress([0.5, 0.5, 0.5]).count == 30,
+                     "FAIL: en kort tagning strackts ut till trettio staplar")
+        precondition(VoiceMemoWaveform.compress(Array(repeating: 0.25, count: 500)).count == 30,
+                     "FAIL: en lang tagning pressas ned till trettio staplar")
+        precondition(VoiceMemoWaveform.compress([0.1, 0.2], into: 0).isEmpty,
+                     "FAIL: noll staplar ska ge en tom lista, inte en krasch")
+
+        // Toppar ska overleva ihopslagningen: en stavelse mitt i en tagning far inte slatas bort.
+        var spike = [Float](repeating: 0.05, count: 120)
+        spike[60] = 0.95
+        let squeezed = VoiceMemoWaveform.compress(spike)
+        precondition(squeezed.max() == 0.95, "FAIL: den hogsta nivan ska overleva ihopslagningen")
+        precondition(squeezed.filter { $0 > 0.5 }.count == 1, "FAIL: en topp ska landa i en enda stapel")
+
+        // Nivan som stapelhojd: inom noll till ett, aven for skrap.
+        precondition(VoiceMemoWaveform.normalized(0) == 0, "FAIL: tystnad ska ge ingen hojd")
+        precondition(VoiceMemoWaveform.normalized(-1) == 0, "FAIL: en negativ niva ska klippas till noll")
+        precondition(VoiceMemoWaveform.normalized(5) == 1, "FAIL: en overstyrd niva ska klippas till ett")
+        precondition(VoiceMemoWaveform.normalized(0.04) > 0.1,
+                     "FAIL: tyst tal ska anda synas, annars blir remsan en rak linje")
+
+        // Att dra i pillen: andelen klipps och stapeln hamnar alltid inom listan.
+        precondition(VoiceMemoWaveform.scrubFraction(x: -40, width: 252) == 0, "FAIL: till vanster om pillen ar borjan")
+        precondition(VoiceMemoWaveform.scrubFraction(x: 999, width: 252) == 1, "FAIL: till hoger om pillen ar slutet")
+        precondition(abs(VoiceMemoWaveform.scrubFraction(x: 126, width: 252) - 0.5) < 0.0001,
+                     "FAIL: mitten av pillen ar mitten av klippet")
+        precondition(VoiceMemoWaveform.scrubFraction(x: 10, width: 0) == 0, "FAIL: en bredd pa noll far inte dela med noll")
+        precondition(VoiceMemoWaveform.scrubBar(x: -40, width: 252, bars: 30) == 0, "FAIL: forsta stapeln")
+        precondition(VoiceMemoWaveform.scrubBar(x: 999, width: 252, bars: 30) == 29,
+                     "FAIL: sista stapeln, aldrig en utanfor listan")
+        precondition(VoiceMemoWaveform.scrubBar(x: 252, width: 252, bars: 30) == 29,
+                     "FAIL: exakt hogerkanten ar sista stapeln och inte en over")
+        precondition(VoiceMemoWaveform.scrubBar(x: 10, width: 252, bars: 0) == 0, "FAIL: noll staplar ska inte krascha")
+        precondition((0..<30).contains(VoiceMemoWaveform.scrubBar(x: 7, width: 252, bars: 30)),
+                     "FAIL: varje stapelindex ska ligga i listan")
+
+        // Nedrakningens takt. Siffran far ALDRIG visa 0 innan de fem sekunderna verkligen gatt:
+        // takten ar kortare an en sekund, och en nolla en blinkning for tidigt skulle lova en
+        // radering medan fingret fortfarande kan radda allt.
+        precondition(BurnCountdown.beat == 0.99, "FAIL: takten ska vara 0,99 s")
+        precondition(BurnCountdown.total == 5.0, "FAIL: fem sekunder star kvar som sakerhetsgrans")
+        var stepped = 0.0
+        while stepped < BurnCountdown.total {
+            precondition(BurnCountdown.secondsLeft(elapsed: stepped) >= 1,
+                         "FAIL: siffran visade 0 vid \(stepped) s, innan nagot raderats")
+            precondition(!BurnCountdown.hasDetonated(elapsed: stepped),
+                         "FAIL: overlagget detonerade vid \(stepped) s, fore tiden")
+            precondition(BurnCountdown.outcome(forPressOf: stepped) != .totalBurn,
+                         "FAIL: ett slappt finger vid \(stepped) s maste avbryta utan att radera")
+            stepped += 1.0 / 60.0
+        }
+        precondition(BurnCountdown.secondsLeft(elapsed: BurnCountdown.total) == 0, "FAIL: 0 nar det brinner")
+        precondition(BurnCountdown.hasDetonated(elapsed: BurnCountdown.total), "FAIL: detonationen sker vid fem sekunder")
+        precondition(BurnCountdown.hasDetonated(elapsed: 9.0), "FAIL: ett langre tryck ar ocksa en detonation")
+        precondition(!BurnCountdown.hasDetonated(elapsed: 4.999), "FAIL: en tusendel fore ar ingen detonation")
+
+        // Fem siffror, fem pulser, aldrig fler.
+        precondition(BurnCountdown.secondsLeft(elapsed: 0) == 5, "FAIL: raknaren borjar pa 5")
+        // En tusendel in i takten, inte exakt pa granslinjen: pa granslinjen mater provet
+        // avrundningen av 0,99 och inte vad raknaren visar.
+        let into = 0.001
+        precondition(BurnCountdown.secondsLeft(elapsed: BurnCountdown.beat + into) == 4, "FAIL: 4 efter en takt")
+        precondition(BurnCountdown.secondsLeft(elapsed: BurnCountdown.beat * 2 + into) == 3, "FAIL: 3 efter tva takter")
+        precondition(BurnCountdown.secondsLeft(elapsed: BurnCountdown.beat * 3 + into) == 2, "FAIL: 2 efter tre takter")
+        precondition(BurnCountdown.secondsLeft(elapsed: BurnCountdown.beat * 4 + into) == 1, "FAIL: 1 efter fyra takter")
+        precondition(BurnCountdown.pulses(elapsed: BurnCountdown.beat * 4 + into) == 4,
+                     "FAIL: fyra pulser efter fyra takter")
+        // Siffran gar bara nedat, aldrig uppat, nagonstans langs trycket.
+        var previous = 5
+        var walk = 0.0
+        while walk <= BurnCountdown.total {
+            let now = BurnCountdown.secondsLeft(elapsed: walk)
+            precondition(now <= previous, "FAIL: raknaren gick uppat vid \(walk) s")
+            previous = now
+            walk += 1.0 / 60.0
+        }
+        precondition(previous == 1, "FAIL: sista siffran fore brannningen ska vara 1, aldrig 0")
+        precondition(BurnCountdown.pulses(elapsed: BurnCountdown.total) == 5, "FAIL: femte pulsen vid noll")
+        precondition(BurnCountdown.pulses(elapsed: 30.0) == 5, "FAIL: aldrig fler an fem pulser")
+
+        // Chockvagen ar ett overlagg, ingen fordrojning av raderingen.
+        precondition(BurnCountdown.shockwaveDuration > 0 && BurnCountdown.shockwaveDuration <= 1.5,
+                     "FAIL: chockvagen ska vara kort")
+        precondition(BurnCountdown.shockwaveScale > 1, "FAIL: chockvagen ska vaxa utat")
+
+        // Utvecklingsluckan: nar den ar pa oppnar den utan gest, och den sager ifran nar den ar av.
+        let devStore = InMemoryStealthStore()
+        let devLock = StealthLock(store: devStore)
+        precondition(devLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: provet behover ett last las")
+        devLock.completeOnboarding()
+        devLock.lock()
+        precondition(devLock.isLocked, "FAIL: lasset ska vara stangt infor provet")
+        let opened = devLock.devUnlock()
+        precondition(opened == DevUnlock.enabled,
+                     "FAIL: devUnlock ska oppna nar luckan ar pa och saga nej nar den ar av")
+        precondition(devLock.isLocked != DevUnlock.enabled, "FAIL: luckans lage ska avgora om appen oppnas")
+        precondition(!devLock.devUnlock(), "FAIL: en redan oppen app har inget att oppna")
+
         print("PASS: gesture grid and stretched secrets, lock that survives a relaunch, silent duress burn, "
             + "lock and unlock handler order, burn-after-reading policy and clock, "
-            + "five-second hold with cancel window, profile defaults and wipe, drop code and sealed drops")
+            + "five-second hold with cancel window, profile defaults and wipe, drop code and sealed drops, "
+            + "light theme as the first-start default and a legacy profile that still decodes, "
+            + "voice memo clock, twelve samples a second, thirty merged bars and scrub bounds, "
+            + "a BURN digit that never shows zero before the burn, and the dev unlock switch")
     }
 }

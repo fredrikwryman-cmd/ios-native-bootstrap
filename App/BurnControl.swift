@@ -15,6 +15,9 @@ final class BurnController: ObservableObject {
     @Published private(set) var isHolding = false
     /// Set for a moment after a burn so the UI can say what happened before it returns to onboarding.
     @Published private(set) var didBurn = false
+    /// ETAPP 16: true while the shockwave plays. The destruction has already happened by then; this
+    /// only keeps the overlay on screen long enough to show it.
+    @Published private(set) var detonated = false
 
     private var started: Date?
     private var timer: Timer?
@@ -22,7 +25,7 @@ final class BurnController: ObservableObject {
 
     var secondsLeft: Int { BurnCountdown.secondsLeft(elapsed: elapsed) }
     var ringProgress: Double { BurnCountdown.ringProgress(elapsed: elapsed) }
-    var showsRing: Bool { isHolding && BurnCountdown.showsRing(elapsed: elapsed) }
+    var showsRing: Bool { detonated || (isHolding && BurnCountdown.showsRing(elapsed: elapsed)) }
 
     func beginHold() {
         guard !isHolding else { return }
@@ -68,7 +71,7 @@ final class BurnController: ObservableObject {
         case .cancelled:
             elapsed = 0
         case .totalBurn:
-            performBurn()
+            detonate()
         }
     }
 
@@ -76,7 +79,19 @@ final class BurnController: ObservableObject {
         stopTimer()
         isHolding = false
         started = nil
+        detonate()
+    }
+
+    /// ETAPP 16: zero. The ring goes to full glow, the word lands, the shockwave travels out, and the
+    /// erasure runs now rather than at the end of the animation: an animation must never stand between
+    /// the user and the thing they held the button down for.
+    private func detonate() {
+        detonated = true
         performBurn()
+        let fade = Timer(timeInterval: BurnCountdown.shockwaveDuration, repeats: false) { [weak self] _ in
+            self?.detonated = false
+        }
+        RunLoop.main.add(fade, forMode: .common)
     }
 
     private func performBurn() {
@@ -96,7 +111,9 @@ final class BurnController: ObservableObject {
     }
 
     #if canImport(UIKit)
-    private static let impact = UIImpactFeedbackGenerator(style: .heavy)
+    /// ETAPP 16: medium per digit. Heavy on every one of the five made the count feel like an alarm
+    /// going off rather than a count running down.
+    private static let impact = UIImpactFeedbackGenerator(style: .medium)
     #endif
 }
 
@@ -127,37 +144,106 @@ struct BurnButton: View {
     }
 }
 
-/// The ring, shown over whatever is on screen while a hold is running. One revolution per second, the
-/// seconds left in the middle, and a line that says what letting go does.
+/// ETAPP 16: the countdown itself. A 170 pt glowing ring around one rounded digit, a beat that drives
+/// the digit in from 180 % while the old one shrinks away, and at zero a word and a shockwave that
+/// says plainly what just happened. The safety rule is untouched: let go before zero and the overlay
+/// closes with nothing erased.
 struct BurnCountdownOverlay: View {
     @ObservedObject var controller: BurnController = .shared
+
+    /// Drives the shockwave. Flipped once, when zero arrives, so the ring travels out exactly once.
+    @State private var shock = false
+
+    private let ringSize: CGFloat = 170
+    private let track: CGFloat = 10
+
+    /// Red into orange: the hotter end arrives as the ring fills, so the colour itself counts down.
+    private var glow: AngularGradient {
+        AngularGradient(colors: [Color(red: 0.90, green: 0.18, blue: 0.20),
+                                 Color(red: 1.00, green: 0.45, blue: 0.10),
+                                 Color(red: 1.00, green: 0.72, blue: 0.25),
+                                 Color(red: 0.90, green: 0.18, blue: 0.20)],
+                        center: .center)
+    }
 
     var body: some View {
         if controller.showsRing {
             ZStack {
-                Color.black.opacity(0.82).ignoresSafeArea()
-                VStack(spacing: 22) {
-                    ZStack {
-                        Circle().stroke(Color.red.opacity(0.22), lineWidth: 10).frame(width: 164, height: 164)
-                        Circle()
-                            .trim(from: 0, to: controller.ringProgress)
-                            .stroke(Color.red, style: StrokeStyle(lineWidth: 10, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .frame(width: 164, height: 164)
+                Color.black.opacity(0.86).ignoresSafeArea()
+
+                ZStack {
+                    Circle()
+                        .stroke(Color.red.opacity(0.18), lineWidth: track)
+                        .frame(width: ringSize, height: ringSize)
+
+                    Circle()
+                        .trim(from: 0, to: controller.detonated ? 1 : controller.ringProgress)
+                        .stroke(glow, style: StrokeStyle(lineWidth: track, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: ringSize, height: ringSize)
+                        .shadow(color: Color.red.opacity(controller.detonated ? 0.95 : 0.55),
+                                radius: controller.detonated ? 26 : 14)
+                        // Linear inside the beat: an eased ring would make the last tenth of every
+                        // second look longer than the first, and this is a clock, not a flourish.
+                        .animation(.linear(duration: 1.0 / 60.0), value: controller.ringProgress)
+                        .animation(.easeOut(duration: 0.18), value: controller.detonated)
+
+                    // A separate ring, thinner, that leaves the first one behind. It is drawn whether
+                    // or not the app underneath has already been torn down.
+                    Circle()
+                        .stroke(Color(red: 1.0, green: 0.42, blue: 0.16), lineWidth: 3)
+                        .frame(width: ringSize, height: ringSize)
+                        .scaleEffect(shock ? BurnCountdown.shockwaveScale : 1)
+                        .opacity(shock ? 0 : (controller.detonated ? 0.9 : 0))
+                        .allowsHitTesting(false)
+
+                    if controller.detonated {
+                        Text("BURN")
+                            .font(.system(size: 42, weight: .heavy, design: .rounded))
+                            .kerning(2)
+                            .foregroundStyle(.white)
+                            .shadow(color: Color.red.opacity(0.8), radius: 18)
+                            // Overshoot: a low damping so the word arrives past its size and settles.
+                            .transition(.scale(scale: 0.5).combined(with: .opacity))
+                    } else {
                         Text("\(controller.secondsLeft)")
-                            .font(.system(size: 64, weight: .bold, design: .rounded))
+                            .font(.system(size: 72, weight: .bold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(.white)
+                            // A fresh identity per digit, so the old one leaves and the new one lands
+                            // instead of the glyph morphing in place.
+                            .id(controller.secondsLeft)
+                            .transition(.asymmetric(
+                                insertion: .scale(scale: 1.8).combined(with: .opacity),
+                                removal: .scale(scale: 0.4).combined(with: .opacity)))
                     }
-                    Text("Raderar allt om \(controller.secondsLeft) s")
-                        .font(.headline).foregroundStyle(.white)
-                    Text("Släpp fingret för att avbryta.")
-                        .font(.subheadline).foregroundStyle(.white.opacity(0.75))
+                }
+                .animation(.spring(response: 0.35, dampingFraction: 0.6), value: controller.secondsLeft)
+                .animation(.spring(response: 0.3, dampingFraction: 0.5), value: controller.detonated)
+
+                VStack {
+                    Spacer()
+                    if !controller.detonated {
+                        VStack(spacing: 6) {
+                            Text("Raderar allt om \(controller.secondsLeft) s")
+                                .font(.headline).foregroundStyle(.white)
+                            Text("Släpp fingret för att avbryta.")
+                                .font(.subheadline).foregroundStyle(.white.opacity(0.75))
+                        }
+                        .padding(.bottom, 64)
+                    }
                 }
             }
             .transition(.opacity)
+            .onChange(of: controller.detonated) { _, now in
+                guard now else { shock = false; return }
+                shock = false
+                withAnimation(.easeOut(duration: BurnCountdown.shockwaveDuration)) { shock = true }
+            }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Raderar allt om \(controller.secondsLeft) sekunder. Släpp för att avbryta.")
+            .accessibilityLabel(controller.detonated
+                                ? "Allt raderat."
+                                : "Raderar allt om \(controller.secondsLeft) sekunder. Släpp för att avbryta.")
         }
     }
 }

@@ -13,6 +13,7 @@ xcrun --sdk macosx swiftc -parse-as-library \
   App/CryptoEnvelopeEngine.swift \
   App/StealthLock.swift \
   App/ProfileStore.swift \
+  App/VoiceMemoWaveform.swift \
   App/DropInbox.swift \
   tests/StealthLockTests.swift \
   -o "$tmp/stealth-lock-tests"

@@ -210,5 +210,40 @@ const lockBlock = swift.slice(swift.indexOf('lock.onLock {'), swift.indexOf('loc
 assert.ok(lockBlock.indexOf('bridge.wipeChatDOM()') < lockBlock.indexOf('bridge.purgeAllAudio()'),
           'DOM-rensningen måste ligga först i låshanteraren');
 
+
+// ---------- ETAPP 16: temat och nederkanten ----------
+
+// Sidan tar emot ett tema fran native, och gor det genom en funktion som native faktiskt anropar.
+assert.ok(/window\.rabbitNativeSetTheme\s*=/.test(html),
+  'sidan maste exponera rabbitNativeSetTheme for native');
+assert.ok(swift.includes('window.rabbitNativeSetTheme'),
+  'StudioHost maste anropa sidans tema-funktion');
+assert.ok(swift.includes('bridge.pushTheme(dark: bridge.resolvedDark)'),
+  'temat maste skickas sa fort dokumentet laddat, annars ritas fel tema forst');
+
+// Ljust ar startlaget i appen. Demon i en vanlig flik far fortfarande folja webblasaren.
+const boot = html.slice(html.indexOf('const isNativeHost'));
+assert.ok(/isNativeHost \? 'light'/.test(boot),
+  'appen ska starta i ljust tema, inte i systemets');
+assert.ok(/prefersDark \? 'dark' : 'light'/.test(boot),
+  'utan app ska sidan folja webblasarens eget lage');
+
+// setTheme far inte krascha pa demons temavaxlare, som inte finns i appen.
+const setThemeBlock = html.slice(html.indexOf('function setTheme(t) {'),
+                                 html.indexOf('function setTheme(t) {') + 600);
+assert.ok(/if \(!active \|\| !ind\) return;/.test(setThemeBlock),
+  'setTheme maste klara sig utan demons temavaxlare');
+
+// Nederkanten: inget av en annan farg under inmatningsfaltet.
+assert.ok(/\.app,\.screen,\.chat\{background:var\(--chat\)!important\}/.test(html),
+  'chattytans farg maste malas hela vagen ned');
+assert.ok(/\.app::after\{[^}]*height:env\(safe-area-inset-bottom/.test(html),
+  'ett lager i chattytans farg maste ligga bakom hemindikatorn');
+assert.ok(swift.includes('.ignoresSafeArea(.container, edges: .bottom)'),
+  'webbvyn maste na skarmkanten, annars lyser fonstret igenom som en vit klack');
+assert.ok(swift.includes('StudioChatScreen.surface(dark: scheme == .dark)'),
+  'bakgrunden bakom webbvyn maste vara sidans chattyta, inte systemets');
+
 console.log('PASS: open/revoke guard model, stale generations and JS timer cancellation, '
-  + 'burn-after-reading countdown and deletion, DOM wipe on Stealth Lock, closed system notices');
+  + 'burn-after-reading countdown and deletion, DOM wipe on Stealth Lock, closed system notices, '
+  + 'light theme pushed from native and a chat that reaches the bottom edge');

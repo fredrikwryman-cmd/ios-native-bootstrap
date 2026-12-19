@@ -98,6 +98,23 @@ struct StealthLockScreen: View {
                 _ = lock.attempt(gesture)
             }
             .ignoresSafeArea()
+
+            // ETAPP 16: tillfällig utvecklingslucka. Ligger ovanför gestytan, annars skulle gesten
+            // svälja trycket. Den är diskret men inte gömd: en dold knapp vore värre, för då vet bara
+            // den som byggde appen att den finns. Försvinner helt när DevUnlock.enabled står på false.
+            if DevUnlock.enabled {
+                VStack {
+                    Spacer()
+                    Button(DevUnlock.title) { lock.devUnlock() }
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.35))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 11)
+                        .background(Capsule().fill(.white.opacity(0.07)))
+                        .padding(.bottom, 24)
+                        .accessibilityLabel("Lås upp utan gest, endast under utveckling")
+                }
+            }
         }
         .statusBarHidden(true)
         .onReceive(clock) { now = $0 }
