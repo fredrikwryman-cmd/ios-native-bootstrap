@@ -16,6 +16,12 @@ final class StudioBridge: ObservableObject {
     private var notes: [String: NoteEntry] = [:]
     private var pendingCreate = false
     private var activeReaderID: String?
+    private let audio = AudioPipeline()
+    private var clips: [String: AudioPipeline.Clip] = [:]
+    private var audioGeneration: UInt64 = 0
+    private var audioStarting = false
+    private var audioReady = false
+    private var audioCancelled = false
 
     func handle(_ message: WKScriptMessage) {
         guard let payload = message.body as? [String: Any],
@@ -83,6 +89,75 @@ final class StudioBridge: ObservableObject {
         }
     }
 
+    func handleAudio(_ message: WKScriptMessage) {
+        guard let payload = message.body as? [String: Any],
+              let action = payload["action"] as? String else { return }
+        switch action {
+        case "startRecording":
+            guard !audioStarting, !audioReady else { return }
+            audioGeneration &+= 1
+            let attempt = audioGeneration
+            audioCancelled = false
+            audioStarting = true
+            Task {
+                do {
+                    try await audio.start()
+                    guard audioGeneration == attempt, !audioCancelled else {
+                        audio.cancel(); return
+                    }
+                    audioReady = true
+                    audioStarting = false
+                    send(["event": "audioReady"])
+                } catch {
+                    guard audioGeneration == attempt else { return }
+                    audio.cancel()
+                    audioStarting = false
+                    audioReady = false
+                    send(["event": "audioError", "message": "Mikrofonen kunde inte startas. Kontrollera mikrofonbehörigheten."])
+                }
+            }
+        case "cancelRecording":
+            audioGeneration &+= 1
+            audioCancelled = true
+            audioStarting = false
+            audioReady = false
+            audio.cancel()
+            send(["event": "audioCancelled"])
+        case "stopAndCommitRecording":
+            guard audioReady, !audioCancelled, !audioStarting else {
+                audioGeneration &+= 1
+                audio.cancel()
+                audioReady = false
+                send(["event": "audioError", "message": "Inspelningen är inte klar. Försök igen."])
+                return
+            }
+            do {
+                let clip = try audio.commit()
+                let id = UUID().uuidString
+                clips[id] = clip
+                audioReady = false
+                send(["event": "audioCommitted", "clipId": id,
+                      "duration": Double(clip.samples.count) / clip.rate])
+            } catch {
+                audioReady = false
+                send(["event": "audioError", "message": "Inget verifierat röstljud kunde sparas."])
+            }
+        case "playVoiceClip":
+            guard let id = payload["clipId"] as? String, let clip = clips[id] else { return }
+            do {
+                try audio.play(clip)
+                send(["event": "audioPlaying", "clipId": id])
+            } catch {
+                audio.stopPlayback()
+                send(["event": "audioError", "message": "Uppspelningen kunde inte startas."])
+            }
+        case "stopVoiceClip":
+            audio.stopPlayback()
+            send(["event": "audioStopped"])
+        default: break
+        }
+    }
+
     func outcome(_ id: String, generation: UInt64, _ outcome: ReaderCardOutcome) {
         guard var note = notes[id], note.generation == generation,
               note.inFlight, !note.terminal, activeReaderID == id else { return }
@@ -118,7 +193,7 @@ final class StudioBridge: ObservableObject {
         guard JSONSerialization.isValidJSONObject(payload),
               let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8) else { return }
-        webView?.evaluateJavaScript("window.rabbitNativeEvent(\(json))", completionHandler: nil)
+        webView?.evaluateJavaScript("window.\((payload["event"] as? String ?? "").hasPrefix("audio") ? "rabbitNativeAudioEvent" : "rabbitNativeEvent")(\(json))", completionHandler: nil)
     }
 }
 
@@ -160,6 +235,7 @@ private struct StudioWebView: UIViewRepresentable {
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(context.coordinator, name: "rabbitNotes")
+        config.userContentController.add(context.coordinator, name: "rabbitAudio")
         let webView = WKWebView(frame: .zero, configuration: config)
         bridge.webView = webView
         webView.navigationDelegate = context.coordinator
@@ -183,8 +259,11 @@ private struct StudioWebView: UIViewRepresentable {
         let bridge: StudioBridge
         init(bridge: StudioBridge) { self.bridge = bridge }
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == "rabbitNotes" else { return }
-            Task { @MainActor in bridge.handle(message) }
+            guard message.name == "rabbitNotes" || message.name == "rabbitAudio" else { return }
+            Task { @MainActor in
+                if message.name == "rabbitAudio" { bridge.handleAudio(message) }
+                else { bridge.handle(message) }
+            }
         }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
