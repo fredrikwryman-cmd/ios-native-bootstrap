@@ -61,6 +61,17 @@ final class IdentityManager: ObservableObject {
         return Self.formatDigits(Data(digest), groups: 4)
     }
 
+    var recipientID: String {
+        Self.deriveRecipientID(dhPubData: dhPrivateKey.publicKey.rawRepresentation, sigPubData: sigPrivateKey.publicKey.rawRepresentation)
+    }
+
+    static func deriveRecipientID(dhPubData: Data, sigPubData: Data) -> String {
+        var combined = Data(capacity: dhPubData.count + sigPubData.count)
+        combined.append(dhPubData)
+        combined.append(sigPubData)
+        return SHA256.hash(data: combined).prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
     func publicBundle() throws -> PublicContactBundle {
         let dhB64 = dhPrivateKey.publicKey.rawRepresentation.base64EncodedString()
         let sigB64 = sigPrivateKey.publicKey.rawRepresentation.base64EncodedString()

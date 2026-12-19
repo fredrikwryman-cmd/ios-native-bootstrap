@@ -125,6 +125,82 @@ final class StudioBridge: ObservableObject {
         webView?.evaluateJavaScript("window.rabbitNativeIdentityEvent(\(json))", completionHandler: nil)
     }
 
+    private var relayFetching = false
+
+    func handleRelay(_ message: WKScriptMessage) {
+        guard let payload = message.body as? [String: Any],
+              let action = payload["action"] as? String else { return }
+        switch action {
+        case "sendText":
+            guard let text = payload["text"] as? String, !text.isEmpty,
+                  let peer = ContactStore.shared.activeContact else { return }
+            let clientMsgID = payload["clientMsgID"] as? String ?? ""
+            Task {
+                do {
+                    let env = try CryptoEnvelopeEngine.sealText(text, to: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64)
+                    try await RelayClient.shared.send(env)
+                    pushRelay(["event": "relaySent", "clientMsgID": clientMsgID, "envelopeID": env.envelopeID])
+                } catch let err as RelayError {
+                    pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": err.localizedDescription])
+                } catch {
+                    pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Kunde inte kryptera eller skicka meddelandet."])
+                }
+            }
+        case "sendVoice":
+            guard let clipID = payload["clipId"] as? String,
+                  var clip = clips.removeValue(forKey: clipID),
+                  let peer = ContactStore.shared.activeContact else { return }
+            let clientMsgID = payload["clientMsgID"] as? String ?? ""
+            let samples = clip.samples; let rate = clip.rate; let profile = clip.profile.rawValue
+            clip.zeroize()
+            Task {
+                do {
+                    let env = try CryptoEnvelopeEngine.sealVoice(samples: samples, sampleRate: rate, profile: profile, to: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64)
+                    try await RelayClient.shared.send(env)
+                    pushRelay(["event": "relaySent", "clientMsgID": clientMsgID, "envelopeID": env.envelopeID])
+                } catch let err as RelayError {
+                    pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": err.localizedDescription])
+                } catch {
+                    pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Röstmeddelandet kunde inte skickas."])
+                }
+            }
+        case "fetchInbox":
+            fetchRelayInbox()
+        default: break
+        }
+    }
+
+    private func fetchRelayInbox() {
+        guard !relayFetching else { return }
+        relayFetching = true
+        Task {
+            defer { relayFetching = false }
+            do {
+                let envelopes = try await RelayClient.shared.fetch()
+                for env in envelopes {
+                    guard let sender = ContactStore.shared.contacts.first(where: { $0.sigPubBase64 == env.senderSigPub }),
+                          let opened = try? CryptoEnvelopeEngine.open(env, expectedSenderSigPubBase64: sender.sigPubBase64) else { continue }
+                    if opened.kind == "text", let txt = opened.text {
+                        pushRelay(["event": "relayMessage", "kind": "text", "envelopeID": opened.envelopeID, "senderID": sender.id, "senderName": sender.name, "text": txt, "createdAt": opened.createdAt])
+                    } else if opened.kind == "voice", let samples = opened.audioSamples, let rate = opened.sampleRate,
+                              let prof = AudioEgressGate.Profile(rawValue: opened.voiceProfile ?? "dimma") {
+                        let clipID = UUID().uuidString
+                        clips[clipID] = AudioPipeline.Clip(samples: samples, rate: rate, profile: prof)
+                        pushRelay(["event": "relayMessage", "kind": "voice", "envelopeID": opened.envelopeID, "senderID": sender.id, "senderName": sender.name, "clipId": clipID, "duration": Double(samples.count) / max(1.0, rate), "profile": prof.rawValue, "createdAt": opened.createdAt])
+                    }
+                }
+                pushRelay(["event": "relaySynced", "count": envelopes.count])
+            } catch {}
+        }
+    }
+
+    private func pushRelay(_ payload: [String: Any]) {
+        guard JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return }
+        webView?.evaluateJavaScript("window.rabbitNativeRelayEvent(\(json))", completionHandler: nil)
+    }
+
     func handleIdentity(_ message: WKScriptMessage) {
         guard let payload = message.body as? [String: Any],
               let action = payload["action"] as? String else { return }
@@ -310,6 +386,7 @@ private struct StudioWebView: UIViewRepresentable {
         config.userContentController.add(context.coordinator, name: "rabbitNotes")
         config.userContentController.add(context.coordinator, name: "rabbitAudio")
         config.userContentController.add(context.coordinator, name: "rabbitIdentity")
+        config.userContentController.add(context.coordinator, name: "rabbitRelay")
         let webView = WKWebView(frame: .zero, configuration: config)
         bridge.webView = webView
         webView.navigationDelegate = context.coordinator
@@ -333,10 +410,11 @@ private struct StudioWebView: UIViewRepresentable {
         let bridge: StudioBridge
         init(bridge: StudioBridge) { self.bridge = bridge }
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == "rabbitNotes" || message.name == "rabbitAudio" || message.name == "rabbitIdentity" else { return }
+            guard message.name == "rabbitNotes" || message.name == "rabbitAudio" || message.name == "rabbitIdentity" || message.name == "rabbitRelay" else { return }
             Task { @MainActor in
                 if message.name == "rabbitAudio" { bridge.handleAudio(message) }
                 else if message.name == "rabbitIdentity" { bridge.handleIdentity(message) }
+                else if message.name == "rabbitRelay" { bridge.handleRelay(message) }
                 else { bridge.handle(message) }
             }
         }

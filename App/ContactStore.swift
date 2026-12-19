@@ -31,13 +31,14 @@ final class ContactStore: ObservableObject {
     @discardableResult
     func importContact(from rawInput: String, identity: IdentityManager = .shared) -> Result<TrustedContact, Error> {
         guard let bundle = IdentityManager.verifyAndDecode(rawInput),
-              let peerDH = Data(base64Encoded: bundle.dhPub) else {
+              let peerDH = Data(base64Encoded: bundle.dhPub),
+              let peerSig = Data(base64Encoded: bundle.sigPub) else {
             return .failure(NSError(domain: "ContactStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Ogiltig eller manipulerad kontaktkod."]))
         }
         guard peerDH != identity.dhPrivateKey.publicKey.rawRepresentation else {
             return .failure(NSError(domain: "ContactStore", code: 2, userInfo: [NSLocalizedDescriptionKey: "Du kan inte lägga till din egen identitet."]))
         }
-        let idHash = SHA256.hash(data: peerDH).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let idHash = IdentityManager.deriveRecipientID(dhPubData: peerDH, sigPubData: peerSig)
         let contact = TrustedContact(id: idHash, name: bundle.name, dhPubBase64: bundle.dhPub, sigPubBase64: bundle.sigPub, safetyNumber: identity.safetyNumber(with: peerDH), verified: false, addedAt: Date())
         if let idx = contacts.firstIndex(where: { $0.id == idHash }) { contacts[idx].name = bundle.name }
         else { contacts.insert(contact, at: 0) }

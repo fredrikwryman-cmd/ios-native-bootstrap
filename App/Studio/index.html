@@ -706,6 +706,15 @@ async function submit() {
   const text = msg.value.trim();
   if (!text || busy) return;
   if (mode === 'text') {
+    if (hasActivePeer && window.webkit?.messageHandlers?.rabbitRelay) {
+      const cid = 'm' + (++relaySeq);
+      const r = bubble('out', text);
+      r.appendChild(metaLine('Krypterad · skickar…', I.lock));
+      relayPending[cid] = r;
+      window.webkit.messageHandlers.rabbitRelay.postMessage({ action: 'sendText', text, clientMsgID: cid });
+      clearField();
+      return;
+    }
     bubble('out', text); clearField();
     alexReply();
     return;
@@ -892,13 +901,20 @@ $('#vsSendBtn').addEventListener('click', () => {
   reviewClip = null; vs.classList.remove('show');
   syncVoiceFocus('idle');
   nativeAudio({action:'stopVoiceClip'});
-  addVoice(clip.duration,clip.id,clip.profile);
+  const r = addVoice(clip.duration,clip.id,clip.profile,'out');
+  if (hasActivePeer && window.webkit?.messageHandlers?.rabbitRelay) {
+    const cid = 'm' + (++relaySeq);
+    r.appendChild(metaLine('Krypterad · skickar…', I.lock));
+    relayPending[cid] = r;
+    window.webkit.messageHandlers.rabbitRelay.postMessage({ action: 'sendVoice', clipId: clip.id, clientMsgID: cid });
+    return;
+  }
   later(() => alexReply(),400);
 });
-function addVoice(secs,clipId,profile) {
+function addVoice(secs,clipId,profile,dir='out') {
   if (!clipId) return;
   const bars = Array.from({length:28},()=>`<i style="height:${4+Math.random()*18}px"></i>`).join('');
-  const r = row('out', `<div class="voice"><button class="v-play" aria-label="Spela upp röstmeddelande">${I.play}</button><div class="v-body"><div class="v-bars">${bars}</div><div class="v-meta"><span>${I.shield}Röstskydd · ${profile} · lokalt</span><span class="v-dur">${fmt(secs*1000)}</span></div></div></div>`);
+  const r = row(dir, `<div class="voice"><button class="v-play" aria-label="Spela upp röstmeddelande">${I.play}</button><div class="v-body"><div class="v-bars">${bars}</div><div class="v-meta"><span>${I.shield}${dir==='in'?'E2EE Röstskydd · '+profile:'Röstskydd · '+profile+' · E2EE'}</span><span class="v-dur">${fmt(secs*1000)}</span></div></div></div>`);
   const btn = $('.v-play',r);
   btn.addEventListener('click',()=>{
     if (activeVoiceButton === btn) {
@@ -1029,16 +1045,46 @@ $('#backBtn').addEventListener('click', () => toast('3 olästa chattar', I.info)
 $('#contactBtn').addEventListener('click', () => {
   window.webkit?.messageHandlers?.rabbitIdentity?.postMessage({ action: 'openIdentity' });
 });
+let hasActivePeer = false, relaySeq = 0;
+const relayPending = {}, seenEnvelopes = new Set();
+const triggerRelaySync = () => window.webkit?.messageHandlers?.rabbitRelay?.postMessage({ action: 'fetchInbox' });
+setInterval(() => { if (document.visibilityState === 'visible') triggerRelaySync(); }, 4000);
+
+window.rabbitNativeRelayEvent = ev => {
+  if (ev.event === 'relaySent') {
+    const r = relayPending[ev.clientMsgID]; delete relayPending[ev.clientMsgID];
+    const m = r?.querySelector('.meta');
+    if (m) m.innerHTML = I.check + 'Levererat via Rabbit Relay';
+  } else if (ev.event === 'relayError') {
+    const r = relayPending[ev.clientMsgID]; delete relayPending[ev.clientMsgID];
+    const m = r?.querySelector('.meta');
+    if (m) m.innerHTML = I.ban + esc(ev.message || 'Kunde inte skickas');
+    toast(ev.message || 'Reläfel', I.ban);
+  } else if (ev.event === 'relayMessage') {
+    if (seenEnvelopes.has(ev.envelopeID)) return;
+    seenEnvelopes.add(ev.envelopeID);
+    if (ev.kind === 'text') {
+      const r = bubble('in', ev.text);
+      r.appendChild(metaLine((ev.senderName || 'Kontakt') + ' · E2EE', I.shield));
+    } else if (ev.kind === 'voice') {
+      const r = addVoice(ev.duration || 1, ev.clipId, ev.profile || 'dimma', 'in');
+      r.appendChild(metaLine((ev.senderName || 'Kontakt') + ' · E2EE Röstskydd', I.shield));
+    }
+  }
+};
+
 window.rabbitNativeIdentityEvent = data => {
+  hasActivePeer = Boolean(data.activeContactName);
+  if (hasActivePeer) triggerRelaySync();
   const name = data.activeContactName || ('Ditt ID: ' + (data.myName || ''));
   $('#contactName').textContent = name;
   $('#contactAvatar').textContent = (data.activeContactName || data.myName || '?').trim().charAt(0).toUpperCase();
   $('#contactEncryption').textContent = data.activeContactName
-    ? (data.activeContactVerified ? 'Identitet verifierad · chattdemo ej E2EE' : 'Identitet ej verifierad · chattdemo ej E2EE')
-    : 'Din enhetsidentitet · chattdemo ej E2EE';
+    ? (data.activeContactVerified ? 'Identitet verifierad · E2EE · Rabbit Relay' : 'Identitet ej verifierad · E2EE · Rabbit Relay')
+    : 'Din enhetsidentitet · E2EE · Rabbit Relay';
 };
 window.webkit?.messageHandlers?.rabbitIdentity?.postMessage({ action: 'getIdentity' });
-$('#callBtn').addEventListener('click', () => toast('Krypterade samtal kommer snart', I.lock));
+$('#callBtn').addEventListener('click', () => triggerRelaySync(); toast('Synkar E2EE-postbox…', I.shield));
 
 /* ---------- Seed ---------- */
 function seed() {
