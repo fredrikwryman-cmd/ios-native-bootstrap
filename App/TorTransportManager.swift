@@ -1,0 +1,207 @@
+import Foundation
+import Network
+import Combine
+
+// ETAPP 12: all relay traffic leaves the device through a Tor circuit, or it does not leave at all.
+//
+// The point is the IP address. Everything from Etapp 09 to 11 hides what is said and who says it, but
+// the relay still sees where the packet came from, and so does everyone between the phone and the relay.
+// Routing to an onion service removes that: the circuit hides the client from the service, the onion
+// address hides the service from the network, and neither end learns the other's address.
+//
+// Two rules hold this together:
+//
+//   Fail closed. There is no direct route. RelayClient is handed a transport, and a transport that is
+//   not on a finished circuit hands back no session at all, so a send cannot quietly fall back to the
+//   phone's own IP while Tor is still bootstrapping or has died. A blocked message is a far smaller
+//   problem than a message that silently reveals where the sender is.
+//
+//   Nothing survives. The engine is started into a freshly named directory, the session is ephemeral,
+//   and backgrounding or burning the identity tears both down. A new start is a new directory, so the
+//   client never reuses the onion-client keys or the guard selection of a previous run.
+//
+// The circuit itself comes from a TorEngine. That boundary exists because the engine is the one piece
+// that has to be a third-party dependency, and because the command-line test binaries can exercise
+// every rule above against a fake engine without linking Tor at all.
+
+/// What the UI and StudioHost are told. `progress` is Tor's own bootstrap percentage, 0...100.
+enum TorConnectionState: Equatable {
+    case disconnected
+    case bootstrapping(progress: Int)
+    case connected
+    case error(String)
+
+    /// Shown to the user as-is. The bootstrapping text is the string Etapp 12 asks for.
+    var statusText: String {
+        switch self {
+        case .disconnected: return "Väntar på Tor-krets..."
+        case .bootstrapping(let p): return p > 0 ? "Väntar på Tor-krets... \(p) %" : "Väntar på Tor-krets..."
+        case .connected: return "Ansluten via Tor."
+        case .error(let reason): return reason
+        }
+    }
+
+    var isConnected: Bool { if case .connected = self { return true }; return false }
+}
+
+/// The circuit provider. One implementation wraps a real Tor client; the tests use a fake one.
+///
+/// An implementation must: report every state change through `onStateChange`, including bootstrap
+/// progress; publish its SOCKS5 listener port only once it is actually accepting connections; keep all
+/// state inside the directory it is handed; and leave nothing behind after `stop()`.
+protocol TorEngine: AnyObject {
+    var onStateChange: ((TorConnectionState) -> Void)? { get set }
+    /// The loopback port the engine's SOCKS5 listener is on. Nil until it is listening.
+    var socksPort: UInt16? { get }
+    func start(stateDirectory: URL)
+    func stop()
+    /// Drop the current circuit and build a new one. Used when the identity is burned.
+    func requestNewCircuit()
+}
+
+/// The engine this build ships with: none. It reports an error instead of a circuit, which keeps the
+/// app fail-closed and truthful rather than silently routing around Tor.
+final class UnavailableTorEngine: TorEngine {
+    var onStateChange: ((TorConnectionState) -> Void)?
+    private(set) var socksPort: UInt16?
+    static let reason = "Ingen Tor-motor är inbyggd i det här bygget. Trafiken är blockerad."
+
+    func start(stateDirectory: URL) { onStateChange?(.error(Self.reason)) }
+    func stop() { socksPort = nil; onStateChange?(.disconnected) }
+    func requestNewCircuit() {}
+}
+
+// proxyConfigurations and ProxyConfiguration need iOS 17 / macOS 14. The app targets iOS 18, and the
+// test binary is built against the current macOS SDK, so neither needs an availability guard.
+final class TorTransportManager: ObservableObject, RelayTransport {
+    /// The relay's onion service. Overridable so a build can be pointed somewhere else without a
+    /// code change, but there is no plain-HTTPS fallback: the override has to be another onion.
+    static let defaultOnionURL = URL(string: "http://imckedpxfo2ydt3yxghnb5xqn6obrugzw7y5i6kwk63szh5v6nafq2ad.onion")!
+    static let shared = TorTransportManager()
+
+    let baseURL: URL
+    @Published private(set) var state: TorConnectionState = .disconnected
+    /// Called on every state change, in addition to the published property, so a consumer outside
+    /// SwiftUI (the web bridge) does not have to hold a subscription to learn the circuit is gone.
+    var onStateChange: ((TorConnectionState) -> Void)?
+
+    private let engine: TorEngine
+    private let fileManager: FileManager
+    private var stateDirectory: URL?
+    private var liveSession: URLSession?
+
+    init(baseURL: URL = TorTransportManager.defaultOnionURL, engine: TorEngine = UnavailableTorEngine(), fileManager: FileManager = .default) {
+        self.baseURL = baseURL
+        self.engine = engine
+        self.fileManager = fileManager
+        engine.onStateChange = { [weak self] next in self?.apply(next) }
+    }
+
+    // MARK: lifecycle
+
+    /// Build a circuit. Each start gets its own directory, so nothing from a previous run is reused.
+    func start() {
+        if case .connected = state { return }
+        startFresh()
+    }
+
+    private func startFresh() {
+        tearDown(reportingState: nil)
+        let directory = fileManager.temporaryDirectory.appendingPathComponent("tor-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: false, attributes: nil)
+        } catch {
+            apply(.error("Tor kunde inte skapa sin arbetskatalog."))
+            return
+        }
+        stateDirectory = directory
+        apply(.bootstrapping(progress: 0))
+        engine.start(stateDirectory: directory)
+    }
+
+    /// Stop the circuit, drop the session and delete everything the engine wrote.
+    func stop() { tearDown(reportingState: .disconnected) }
+
+    /// The app is no longer in front. Krav 4: the circuit goes down and the temporary keys go with it.
+    func enterBackground() { stop() }
+
+    /// Krav 4: burning the identity must not leave the old circuit in place, because the relay would
+    /// otherwise see the new identity arrive on the same circuit the old one used.
+    func burnIdentity() {
+        engine.requestNewCircuit()
+        startFresh()
+    }
+
+    private func tearDown(reportingState next: TorConnectionState?) {
+        liveSession?.invalidateAndCancel()
+        liveSession = nil
+        engine.stop()
+        if let directory = stateDirectory {
+            try? fileManager.removeItem(at: directory)
+            stateDirectory = nil
+        }
+        if let next { apply(next) }
+    }
+
+    private func apply(_ next: TorConnectionState) {
+        // Losing the circuit has to invalidate the session in the same breath. A session that outlived
+        // its circuit is the one way a request could still go out unprotected.
+        if !next.isConnected, liveSession != nil {
+            liveSession?.invalidateAndCancel()
+            liveSession = nil
+        }
+        state = next
+        onStateChange?(next)
+    }
+
+    // MARK: RelayTransport
+
+    /// Nil unless there is a finished circuit and a listener to hand it to. This is the fail-closed gate.
+    func currentSession() -> URLSession? {
+        guard case .connected = state, let port = engine.socksPort else { return nil }
+        if let existing = liveSession { return existing }
+        // A port the Network framework will not accept means there is no proxy to point at, and a
+        // session without a proxy is a direct connection. Refuse instead.
+        guard let fresh = Self.makeSession(socksPort: port) else { return nil }
+        liveSession = fresh
+        return fresh
+    }
+
+    var blockedReason: String { state.statusText }
+
+    /// The session every relay request goes through.
+    ///
+    /// `proxyConfigurations` is the route, not `connectionProxyDictionary`: the SOCKS keys in the old
+    /// dictionary are macOS-only and are ignored on iOS, so configuring SOCKS that way would have sent
+    /// every request out directly with no error at all. A SOCKSv5 ProxyConfiguration also resolves the
+    /// destination name at the proxy, which is what keeps a .onion address out of the device's DNS.
+    /// The proxy itself is addressed by loopback IP, never by name, so there is nothing to look up.
+    /// Returns nil rather than an unproxied session if the port cannot be expressed as an endpoint.
+    static func makeSession(socksPort: UInt16) -> URLSession? {
+        // Port 0 is "any port", never a listener. Treat it as no proxy at all rather than building a
+        // session that would connect directly.
+        guard socksPort != 0, let port = NWEndpoint.Port(rawValue: socksPort) else { return nil }
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.waitsForConnectivity = false
+        // Circuits are slow compared to a direct connection; the old 12 s would time out mid-handshake.
+        cfg.timeoutIntervalForRequest = 45
+        cfg.timeoutIntervalForResource = 60
+        cfg.urlCache = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        cfg.httpCookieStorage = nil
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieAcceptPolicy = .never
+        // Few parallel streams over the circuit: a burst of connections is both slow over Tor and a
+        // more distinctive traffic pattern than a couple of sequential requests.
+        cfg.httpMaximumConnectionsPerHost = 2
+        cfg.proxyConfigurations = [ProxyConfiguration(socksv5Proxy: .hostPort(host: .ipv4(.loopback), port: port))]
+        return URLSession(configuration: cfg)
+    }
+
+    // MARK: test seams
+
+    /// The directory the engine is currently using, so a test can prove it is gone after a teardown.
+    var currentStateDirectory: URL? { stateDirectory }
+    /// Whether a session is being held. A test uses it to prove the session dies with the circuit.
+    var holdsSession: Bool { liveSession != nil }
+}

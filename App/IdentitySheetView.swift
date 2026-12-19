@@ -90,7 +90,7 @@ struct IdentitySheetView: View {
             .onAppear { aliasDraft = identity.displayName }
             .sheet(isPresented: $showScanner) { QRCodeScannerSheet { scanned in showScanner = false; importRaw(scanned) } }
             .confirmationDialog("Bränna din nuvarande identitet?", isPresented: $showBurnConfirm, titleVisibility: .visible) {
-                Button("Bränn nycklar & skapa nytt ID", role: .destructive) { store.wipeAll(); identity.burnIdentity(); aliasDraft = identity.displayName; statusBanner = "Ny kryptografisk identitet skapad." }
+                Button("Bränn nycklar & skapa nytt ID", role: .destructive) { store.wipeAll(); identity.burnIdentity(); TorTransportManager.shared.burnIdentity(); aliasDraft = identity.displayName; statusBanner = "Ny kryptografisk identitet skapad." }
                 Button("Avbryt", role: .cancel) {}
             }
         }

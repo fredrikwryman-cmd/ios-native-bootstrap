@@ -33,6 +33,8 @@ jobs:
         run: bash scripts/test-crypto-envelope.sh
       - name: Identity bundle and pairing queue tests
         run: bash scripts/test-identity-manager.sh
+      - name: Tor transport fail-closed tests
+        run: bash scripts/test-tor-transport.sh
       - name: StudioBridge regression tests
         run: node --test tests/studio-bridge.test.mjs
       - name: Unsigned iOS Simulator build

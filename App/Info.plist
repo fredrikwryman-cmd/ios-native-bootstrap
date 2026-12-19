@@ -17,4 +17,5 @@
 <key>UILaunchScreen</key><dict/>
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+<key>NSAppTransportSecurity</key><dict><key>NSExceptionDomains</key><dict><key>imckedpxfo2ydt3yxghnb5xqn6obrugzw7y5i6kwk63szh5v6nafq2ad.onion</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/><key>NSIncludesSubdomains</key><false/></dict></dict></dict>
 <key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>

@@ -694,10 +694,25 @@ final class CryptoEnvelopeEngine {
     }
 }
 
+// ETAPP 12: where relay traffic is allowed to go, and whether it may go at all right now. Declared
+// next to the client that uses it and deliberately free of any Tor dependency, so this file still
+// compiles on its own in the command-line test binaries.
+protocol RelayTransport: AnyObject {
+    /// The relay origin. Over Tor this is the onion address.
+    var baseURL: URL { get }
+    /// A session that is guaranteed to leave the device through the transport, or nil when there is no
+    /// such route right now. Returning nil is what makes the client fail closed.
+    func currentSession() -> URLSession?
+    /// Why traffic is being refused. Shown to the user as-is.
+    var blockedReason: String { get }
+}
+
 enum RelayError: Error, LocalizedError {
     case payloadTooLarge, mailboxFull, relayFull, unauthorized, rejected(Int), networkFailure
+    case transportUnavailable(String)
     var errorDescription: String? {
         switch self {
+        case .transportUnavailable(let reason): return reason
         case .payloadTooLarge: return "Meddelandet överskrider maxgränsen (64 KB)."
         case .mailboxFull: return "Mottagarens postbox är full (max 20 väntande meddelanden)."
         case .relayFull: return "Reläservern är tillfälligt full. Försök igen om en stund."
@@ -712,8 +727,9 @@ final class RelayClient {
     static let shared = RelayClient()
     static let maxPayloadBytes = 90_112   // ETAPP 09: samma tak som serverns RELAY_MAX_BYTES
     static let fetchBatchMax = 32         // ETAPP 10: serverns RELAY_FETCH_BATCH_MAX
-    private let baseURL: URL
-    private let session: URLSession
+    // ETAPP 12: there is no direct route any more. Nil means nothing has been installed and nothing
+    // may leave; a transport that is not on a finished circuit blocks just the same.
+    var transport: RelayTransport?
     private struct SendRequest: Encodable { let queueId: String; let envelope: EncryptedEnvelope }
     private struct SendResponse: Decodable { let ok: Bool; let envelopeID: String }
     struct FetchRequest: Codable, Equatable { let queueId: String; let fetchToken: String }
@@ -722,15 +738,21 @@ final class RelayClient {
     private struct BatchQueue: Decodable { let queueId: String; let envelopes: [EncryptedEnvelope] }
     private struct BatchResponse: Decodable { let ok: Bool; let queues: [BatchQueue] }
 
-    init(baseURL: URL = URL(string: "https://rabbitnotes.se")!) {
-        self.baseURL = baseURL
-        let cfg = URLSessionConfiguration.ephemeral; cfg.waitsForConnectivity = false
-        cfg.timeoutIntervalForRequest = 12; cfg.timeoutIntervalForResource = 15; cfg.urlCache = nil; cfg.httpCookieStorage = nil
-        self.session = URLSession(configuration: cfg)
+    init(transport: RelayTransport? = nil) {
+        self.transport = transport
+    }
+
+    /// The gate. Called before anything is built or sent, so a blocked call never touches the network.
+    @discardableResult
+    func route() throws -> (base: URL, session: URLSession) {
+        guard let transport else { throw RelayError.transportUnavailable("Väntar på Tor-krets...") }
+        guard let session = transport.currentSession() else { throw RelayError.transportUnavailable(transport.blockedReason) }
+        return (transport.baseURL, session)
     }
 
     private func post(_ path: String, _ body: Data) async throws -> (Data, Int) {
-        var req = URLRequest(url: baseURL.appendingPathComponent(path))
+        let (base, session) = try route()
+        var req = URLRequest(url: base.appendingPathComponent(path))
         req.httpMethod = "POST"; req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.httpBody = body
         let (data, response): (Data, URLResponse)
         do { (data, response) = try await session.data(for: req) } catch { throw RelayError.networkFailure }
@@ -739,6 +761,7 @@ final class RelayClient {
     }
 
     func send(_ envelope: EncryptedEnvelope, toQueue queueId: String) async throws {
+        try route()
         let body = try JSONEncoder().encode(SendRequest(queueId: queueId, envelope: envelope))
         if body.count - Self.maxPayloadBytes > 0 { throw RelayError.payloadTooLarge }
         let (data, status) = try await post("api/relay/send", body)
@@ -757,6 +780,7 @@ final class RelayClient {
     }
 
     func fetch(queue: RelayQueue) async throws -> [EncryptedEnvelope] {
+        try route()
         let (data, status) = try await post("api/relay/fetch", try buildFetchBody(queue: queue))
         switch status {
         case 200:
@@ -771,6 +795,7 @@ final class RelayClient {
     // reveals how many contacts it has. Answers are keyed by queue so the caller knows what came from where.
     func fetchBatch(queues: [RelayQueue]) async throws -> [String: [EncryptedEnvelope]] {
         guard !queues.isEmpty else { return [:] }
+        try route()
         let slice = Array(queues.prefix(Self.fetchBatchMax))
         let body = try JSONEncoder().encode(BatchRequest(queues: slice.map { FetchRequest(queueId: $0.queueId, fetchToken: $0.fetchToken) }))
         let (data, status) = try await post("api/relay/fetch-batch", body)

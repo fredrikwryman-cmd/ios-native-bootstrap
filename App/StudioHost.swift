@@ -37,6 +37,9 @@ enum RelayJitter {
 // The Studio remains visually unchanged. Only note operations cross this bridge.
 @MainActor
 final class StudioBridge: ObservableObject {
+    // ETAPP 12: the status of the only route out. The chat shows it so a blocked send is explained
+    // rather than just failing.
+    @Published private(set) var torStatus: String = TorConnectionState.disconnected.statusText
     weak var webView: WKWebView?
     @Published var reader: StudioReaderRoute?
     @Published var showIdentitySheet = false
@@ -261,6 +264,24 @@ final class StudioBridge: ObservableObject {
         }
     }
 
+    // ETAPP 12: install the Tor route and keep it up while the app is in front. Idempotent, because
+    // it runs both on appear and on every return to the foreground.
+    func startTorTransport() {
+        let tor = TorTransportManager.shared
+        RelayClient.shared.transport = tor
+        tor.onStateChange = { [weak self] state in Task { @MainActor in self?.applyTorState(state) } }
+        torStatus = tor.state.statusText
+        tor.start()
+    }
+
+    /// The app left the foreground: the circuit goes down and the temporary Tor state goes with it.
+    func suspendTorTransport() { TorTransportManager.shared.enterBackground() }
+
+    private func applyTorState(_ state: TorConnectionState) {
+        torStatus = state.statusText
+        pushRelay(["event": "relayTransport", "connected": state.isConnected, "message": state.statusText])
+    }
+
     // ETAPP 10: one batch request drains every queue this device listens on, in random order, so the
     // relay sees neither how many contacts there are nor which queue belongs to which conversation.
     private func fetchRelayInbox() {
@@ -279,6 +300,10 @@ final class StudioBridge: ObservableObject {
                     for env in envelopes where deliver(env, fromQueue: queueId) { delivered += 1 }
                 }
                 pushRelay(["event": "relaySynced", "count": delivered])
+            } catch let err as RelayError {
+                // A blocked circuit is not a sync failure, and saying so is the difference between the
+                // user waiting and the user thinking the relay is broken.
+                pushRelay(["event": "relayError", "clientMsgID": "", "message": err.localizedDescription])
             } catch { pushRelay(["event": "relayError", "clientMsgID": "", "message": "Kunde inte synka postboxen."]) }
         }
     }
@@ -475,7 +500,10 @@ struct StudioRoot: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in blocked = UIScreen.main.isCaptured; bridge.captureBlocked = blocked; if blocked { bridge.purgeAllAudio() } }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in bridge.purgeAllAudio() }
-            .onChange(of: scenePhase) { _, phase in if phase != .active { bridge.purgeAllAudio() } }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { bridge.purgeAllAudio(); bridge.suspendTorTransport() } else { bridge.startTorTransport() }
+            }
+            .task { bridge.startTorTransport() }
             if blocked { Color.black.ignoresSafeArea(); Text("Skärminspelning blockerad").foregroundColor(.white).font(.headline) }
         }
         .sheet(isPresented: $bridge.showIdentitySheet, onDismiss: { bridge.pushIdentityState() }) { IdentitySheetView(identity: .shared, store: store) }
