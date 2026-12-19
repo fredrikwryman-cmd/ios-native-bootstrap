@@ -187,11 +187,15 @@ final class StudioBridge: ObservableObject {
                         pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
                         return
                     }
-                    guard let outbox = peer.outboxQueueId else {
+                    // ETAPP 11: a contact paired before Etapp 11 has queues but no ratchet, and has to be
+                    // paired again. Same message as a contact with no queues: for the user it is the same thing.
+                    let session = ContactStore.shared.ratchetSession(for: peer.id)
+                    guard let outbox = peer.outboxQueueId, session.exists else {
                         pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Kontakten måste läggas till igen med QR-kod innan den kan användas."])
                         return
                     }
-                    let env = try CryptoEnvelopeEngine.sealText(text, toQueue: outbox, recipientDHPubBase64: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64)
+                    // The key that encrypts this message is derived, used and destroyed here.
+                    let env = try CryptoEnvelopeEngine.sealText(text, toQueue: outbox, recipientDHPubBase64: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64, ratchet: session)
                     await RelayJitter.wait()
                     guard IdentityManager.shared.ownFingerprint == startFingerprint else {
                         pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
@@ -220,13 +224,14 @@ final class StudioBridge: ObservableObject {
                 pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
                 return
             }
-            guard let outbox = peer.outboxQueueId else {
+            let session = ContactStore.shared.ratchetSession(for: peer.id)
+            guard let outbox = peer.outboxQueueId, session.exists else {
                 pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Kontakten måste läggas till igen med QR-kod innan den kan användas."])
                 return
             }
             let sealedEnv: EncryptedEnvelope
             do {
-                sealedEnv = try CryptoEnvelopeEngine.sealVoice(samples: clip.samples, sampleRate: clip.rate, profile: clip.profile.rawValue, toQueue: outbox, recipientDHPubBase64: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64)
+                sealedEnv = try CryptoEnvelopeEngine.sealVoice(samples: clip.samples, sampleRate: clip.rate, profile: clip.profile.rawValue, toQueue: outbox, recipientDHPubBase64: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64, ratchet: session)
             } catch PaddedEnvelopeFrame.FrameError.payloadTooLarge {
                 // ETAPP 09: klippet ryms inte i den stora hinken, vilket inte är ett krypteringsfel.
                 pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Röstklippet är för långt (max 64 KB)."])
@@ -285,8 +290,8 @@ final class StudioBridge: ObservableObject {
         if ContactStore.shared.pendingInviteQueue?.queueId == queueId,
            let own = ContactStore.shared.pendingInviteQueue,
            let intro = try? CryptoEnvelopeEngine.open(env, fromQueue: queueId), intro.kind == "intro",
-           let reply = intro.replyQueue {
-            if let contact = ContactStore.shared.attachIntroduction(senderDHPubBase64: intro.senderDHPub, senderSigPubBase64: intro.senderSigPub, name: intro.text, replyQueue: reply, ownInbox: own) {
+           let reply = intro.replyQueue, let announced = intro.ratchetPub {
+            if let contact = ContactStore.shared.attachIntroduction(senderDHPubBase64: intro.senderDHPub, senderSigPubBase64: intro.senderSigPub, name: intro.text, peerRatchetPubBase64: announced, replyQueue: reply, ownInbox: own) {
                 pushIdentityState()
                 pushRelay(["event": "relayPaired", "senderID": contact.id, "senderName": contact.name])
                 return true
@@ -297,7 +302,10 @@ final class StudioBridge: ObservableObject {
         // The local self-test contact is a loopback: the envelope was sealed to the demo peer's key, so
         // it has to be opened with the demo peer's identity.
         let recipient = (contact.isSelfTest == true ? IdentityManager.selfTestPeer : nil) ?? IdentityManager.shared
-        guard let opened = try? CryptoEnvelopeEngine.open(env, fromQueue: queueId, expectedSenderSigPubBase64: contact.sigPubBase64, recipient: recipient) else { return false }
+        // ETAPP 11: the loopback reads the peer half of the pair, so the self-test runs a genuine
+        // rotation instead of opening its own chain.
+        let inbound = ContactStore.shared.ratchetSession(for: contact.id, asPeer: contact.isSelfTest == true)
+        guard let opened = try? CryptoEnvelopeEngine.open(env, fromQueue: queueId, expectedSenderSigPubBase64: contact.sigPubBase64, recipient: recipient, ratchet: inbound) else { return false }
         if opened.kind == "text", let txt = opened.text {
             pushRelay(["event": "relayMessage", "kind": "text", "envelopeID": opened.envelopeID, "senderID": contact.id, "senderName": contact.name, "text": txt, "createdAt": opened.createdAt])
             return true
@@ -545,7 +553,7 @@ struct ChatsTabView: View {
                         Text("Inga sparade kontakter ännu").font(.headline)
                         Text("Lägg till en kontakt via QR-kod eller inbjudningslänk för att starta en krypterad chatt.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 32)
                         Button { bridge.showIdentitySheet = true } label: { Label("Lägg till kontakt", systemImage: "plus") }.buttonStyle(.borderedProminent).tint(.green)
-                        Button { let demoPeer = IdentityManager(ephemeral: true); IdentityManager.selfTestPeer = demoPeer; demoPeer.updateDisplayName("Testkontakt (E2EE)"); if let loop = RelayQueue.create(), case .success(let c) = store.importContact(from: demoPeer.inviteCode(inboxQueue: loop), loopback: true) { store.selectedContactID = c.id; bridge.pushIdentityState(); activeChatContact = c; showChat = true } } label: { Label("Skapa självtest-kontakt (E2EE)", systemImage: "person.crop.circle.badge.checkmark") }.buttonStyle(.bordered)
+                        Button { let demoPeer = IdentityManager(ephemeral: true); IdentityManager.selfTestPeer = demoPeer; demoPeer.updateDisplayName("Testkontakt (E2EE)"); if let loop = RelayQueue.create(), case .success(let c) = store.importContact(from: demoPeer.inviteCode(inboxQueue: loop), loopback: true, selfTestPeer: demoPeer) { store.selectedContactID = c.id; bridge.pushIdentityState(); activeChatContact = c; showChat = true } } label: { Label("Skapa självtest-kontakt (E2EE)", systemImage: "person.crop.circle.badge.checkmark") }.buttonStyle(.bordered)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {

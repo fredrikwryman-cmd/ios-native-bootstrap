@@ -107,10 +107,13 @@ struct IdentitySheetView: View {
     // ETAPP 10: the scanner answers on the sharer's queue with its own reply queue, so both sides end up
     // with one outgoing and one incoming queue for the pair. Sent as an ordinary envelope.
     private func sendIntroduction(to contact: TrustedContact) {
-        guard let outbox = contact.outboxQueueId, let inbox = contact.inboxQueue, contact.isSelfTest != true else { return }
+        guard let outbox = contact.outboxQueueId, let inbox = contact.inboxQueue, contact.isSelfTest != true,
+              // ETAPP 11: the introduction also hands over the ratchet key this side chose when the
+              // contact was imported, which is what lets the other side replay the same first step.
+              let announce = store.ratchetAnnounceKey(for: contact.id) else { return }
         Task { @MainActor in
             do {
-                let env = try CryptoEnvelopeEngine.sealIntroduction(replyQueue: inbox, toQueue: outbox, recipientDHPubBase64: contact.dhPubBase64, recipientSigPubBase64: contact.sigPubBase64, sender: identity)
+                let env = try CryptoEnvelopeEngine.sealIntroduction(replyQueue: inbox, ratchetPublicBase64: announce, toQueue: outbox, recipientDHPubBase64: contact.dhPubBase64, recipientSigPubBase64: contact.sigPubBase64, sender: identity)
                 await RelayJitter.wait()
                 try await RelayClient.shared.send(env, toQueue: outbox)
             } catch {

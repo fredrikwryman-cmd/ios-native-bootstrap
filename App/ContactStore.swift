@@ -48,12 +48,39 @@ final class ContactStore: ObservableObject {
     // on it with an introduction, which is how this device learns which queue to reply on.
     @Published private(set) var pendingInviteQueue: RelayQueue?
 
-    init(ephemeral: Bool = false) {
+    private let ratchetStorage: RatchetStorage
+
+    init(ephemeral: Bool = false, ratchetStorage: RatchetStorage? = nil) {
+        self.ratchetStorage = ratchetStorage ?? (ephemeral ? InMemoryRatchetStorage() : KeychainRatchetStorage.shared)
         if !ephemeral { load(); loadPendingInvite(); selectedContactID = contacts.first?.id }
     }
 
     /// Contacts that predate Etapp 10 and cannot send or receive until they are paired again.
     var unpairedContacts: [TrustedContact] { contacts.filter { !$0.isPaired } }
+
+    // ETAPP 11: one ratchet per direction pair. The self-test contact is a loopback and therefore runs
+    // two states on this one device, one per role, so the self-test exercises a real rotation in both
+    // directions instead of talking to itself over a single chain.
+    static func ratchetStateKey(contactID: String, asPeer: Bool = false) -> String {
+        asPeer ? "\(contactID)#peer" : contactID
+    }
+
+    func ratchetSession(for contactID: String, asPeer: Bool = false) -> RatchetSession {
+        RatchetSession(stateKey: Self.ratchetStateKey(contactID: contactID, asPeer: asPeer), storage: ratchetStorage)
+    }
+
+    /// The ratchet public key to publish in an introduction: the public half of the key that currently
+    /// drives our sending chain. Reading it from the stored state means a retried introduction announces
+    /// the same key instead of silently starting a second ratchet.
+    func ratchetAnnounceKey(for contactID: String) -> String? {
+        guard let state = try? ratchetSession(for: contactID).loadState() else { return nil }
+        return try? DoubleRatchet.publicKeyBase64(ofPrivate: state.myCurrentDHPrivate)
+    }
+
+    private func destroyRatchets(for contactID: String) {
+        ratchetSession(for: contactID).destroy()
+        ratchetSession(for: contactID, asPeer: true).destroy()
+    }
 
     /// Every queue this device should be listening on, newest pairing first.
     func inboxQueues() -> [RelayQueue] {
@@ -81,11 +108,20 @@ final class ContactStore: ObservableObject {
     /// The sharer's side of a QR pairing: an introduction arrived on the queue we handed out, telling us
     /// who scanned it and which queue to answer on.
     @discardableResult
-    func attachIntroduction(senderDHPubBase64: String, senderSigPubBase64: String, name: String?, replyQueue: RelayQueue, ownInbox: RelayQueue, identity: IdentityManager = .shared) -> TrustedContact? {
+    func attachIntroduction(senderDHPubBase64: String, senderSigPubBase64: String, name: String?, peerRatchetPubBase64: String, replyQueue: RelayQueue, ownInbox: RelayQueue, identity: IdentityManager = .shared) -> TrustedContact? {
         guard let peerDH = Data(base64Encoded: senderDHPubBase64), peerDH.count == 32,
               let peerSig = Data(base64Encoded: senderSigPubBase64), peerSig.count == 32,
+              let peerRatchet = Data(base64Encoded: peerRatchetPubBase64), peerRatchet.count == 32,
               replyQueue.isConsistent, ownInbox.isConsistent,
               peerDH != identity.dhPrivateKey.publicKey.rawRepresentation else { return nil }
+        // ETAPP 11: replay the first ratchet step the scanner already took, then rotate our own key and
+        // open a sending chain, so this side can answer without waiting for another round trip.
+        guard let state = try? DoubleRatchet.respond(
+                identityDHPrivate: identity.dhPrivateKey.rawRepresentation,
+                localSigPub: identity.sigPrivateKey.publicKey.rawRepresentation.base64EncodedString(),
+                peerIdentityDHPublic: peerDH, peerSigPub: senderSigPubBase64,
+                peerRatchetPublic: peerRatchet,
+                sendQueueId: replyQueue.queueId, recvQueueId: ownInbox.queueId) else { return nil }
         let localID = IdentityManager.deriveRecipientID(dhPubData: peerDH, sigPubData: peerSig)
         let shown = (name?.isEmpty == false) ? name! : "Okänd kontakt"
         if let idx = contacts.firstIndex(where: { $0.id == localID }) {
@@ -101,6 +137,8 @@ final class ContactStore: ObservableObject {
                                            outboxQueueId: replyQueue.queueId, outboxFetchToken: replyQueue.fetchToken,
                                            isSelfTest: false), at: 0)
         }
+        destroyRatchets(for: localID)
+        ratchetSession(for: localID).commit(state)
         if pendingInviteQueue?.queueId == ownInbox.queueId { clearPendingInvite() }
         selectedContactID = localID
         save()
@@ -115,7 +153,7 @@ final class ContactStore: ObservableObject {
     /// outgoing queue; we mint a fresh incoming queue of our own for the same contact.
     /// `loopback` makes both directions the same queue, which is what the local self-test contact uses.
     @discardableResult
-    func importContact(from rawInput: String, identity: IdentityManager = .shared, loopback: Bool = false) -> Result<TrustedContact, Error> {
+    func importContact(from rawInput: String, identity: IdentityManager = .shared, loopback: Bool = false, selfTestPeer: IdentityManager? = nil) -> Result<TrustedContact, Error> {
         guard let bundle = IdentityManager.verifyAndDecode(rawInput),
               let peerDH = Data(base64Encoded: bundle.dhPub),
               let peerSig = Data(base64Encoded: bundle.sigPub) else {
@@ -129,6 +167,41 @@ final class ContactStore: ObservableObject {
             return .failure(NSError(domain: "ContactStore", code: 3, userInfo: [NSLocalizedDescriptionKey: "Kunde inte skapa en kö för kontakten."]))
         }
         let idHash = IdentityManager.deriveRecipientID(dhPubData: peerDH, sigPubData: peerSig)
+
+        // ETAPP 11: this side scanned the code, so it takes the first ratchet step and publishes the key
+        // it chose in the introduction. Both halves are derived before anything is written, so a failure
+        // here leaves an existing pairing and its ratchet exactly as they were.
+        guard let initiated = try? DoubleRatchet.initiate(
+                identityDHPrivate: identity.dhPrivateKey.rawRepresentation,
+                localSigPub: identity.sigPrivateKey.publicKey.rawRepresentation.base64EncodedString(),
+                peerIdentityDHPublic: peerDH, peerSigPub: bundle.sigPub,
+                sendQueueId: outbox.queueId, recvQueueId: inbox.queueId) else {
+            return .failure(NSError(domain: "ContactStore", code: 5, userInfo: [NSLocalizedDescriptionKey: "Nyckelkedjan för kontakten kunde inte skapas."]))
+        }
+
+        // The self-test contact talks to a demo identity on this same device, so both halves of the
+        // pairing are built here: the peer half answers as if it had received the introduction. That
+        // gives the loopback two separate states and therefore a real rotation in both directions.
+        var peerState: RatchetState? = nil
+        if loopback {
+            guard let peer = selfTestPeer,
+                  let announced = Data(base64Encoded: initiated.announce), announced.count == 32,
+                  let responded = try? DoubleRatchet.respond(
+                    identityDHPrivate: peer.dhPrivateKey.rawRepresentation,
+                    localSigPub: peer.sigPrivateKey.publicKey.rawRepresentation.base64EncodedString(),
+                    peerIdentityDHPublic: identity.dhPrivateKey.publicKey.rawRepresentation,
+                    peerSigPub: identity.sigPrivateKey.publicKey.rawRepresentation.base64EncodedString(),
+                    peerRatchetPublic: announced,
+                    sendQueueId: inbox.queueId, recvQueueId: outbox.queueId) else {
+                return .failure(NSError(domain: "ContactStore", code: 6, userInfo: [NSLocalizedDescriptionKey: "Självtest-kontaktens nyckelkedja kunde inte skapas."]))
+            }
+            peerState = responded
+        }
+
+        destroyRatchets(for: idHash)
+        ratchetSession(for: idHash).commit(initiated.state)
+        if let peerState { ratchetSession(for: idHash, asPeer: true).commit(peerState) }
+
         if let idx = contacts.firstIndex(where: { $0.id == idHash }) {
             contacts[idx].name = bundle.name
             contacts[idx].inboxQueueId = inbox.queueId
@@ -158,11 +231,13 @@ final class ContactStore: ObservableObject {
 
     func removeContact(id: String) {
         contacts.removeAll(where: { $0.id == id })
+        destroyRatchets(for: id)
         if selectedContactID == id { selectedContactID = contacts.first?.id }
         save()
     }
 
     func wipeAll() {
+        for contact in contacts { destroyRatchets(for: contact.id) }
         contacts.removeAll(); selectedContactID = nil
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account] as CFDictionary)
         clearPendingInvite()
