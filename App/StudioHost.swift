@@ -8,6 +8,7 @@ import UIKit
 final class StudioBridge: ObservableObject {
     weak var webView: WKWebView?
     @Published var reader: StudioReaderRoute?
+    @Published var showIdentitySheet = false
     private struct NoteEntry {
         var url: URL?
         var revoke: String?
@@ -106,6 +107,30 @@ final class StudioBridge: ObservableObject {
                           "message": "Återkallelsen kunde inte bekräftas. Försök igen manuellt."])
                 }
             }
+        default: break
+        }
+    }
+
+    func pushIdentityState() {
+        let payload: [String: Any] = [
+            "event": "identityState",
+            "myName": IdentityManager.shared.displayName,
+            "myFingerprint": IdentityManager.shared.ownFingerprint,
+            "activeContactName": ContactStore.shared.activeContact?.name ?? "",
+            "activeContactVerified": ContactStore.shared.activeContact?.verified ?? false
+        ]
+        guard JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return }
+        webView?.evaluateJavaScript("window.rabbitNativeIdentityEvent(\(json))", completionHandler: nil)
+    }
+
+    func handleIdentity(_ message: WKScriptMessage) {
+        guard let payload = message.body as? [String: Any],
+              let action = payload["action"] as? String else { return }
+        switch action {
+        case "openIdentity": showIdentitySheet = true
+        case "getIdentity": pushIdentityState()
         default: break
         }
     }
@@ -263,6 +288,9 @@ struct StudioRoot: View {
                 .foregroundColor(.white).font(.headline)
         }
         }
+        .sheet(isPresented: $bridge.showIdentitySheet, onDismiss: { bridge.pushIdentityState() }) {
+            IdentitySheetView(identity: .shared, store: .shared)
+        }
         .sheet(item: $bridge.reader, onDismiss: { bridge.readerDismissed() }) { route in
             NativeNoteReader(url: route.url) { outcome in
                 bridge.outcome(route.id, generation: route.generation, outcome)
@@ -281,6 +309,7 @@ private struct StudioWebView: UIViewRepresentable {
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(context.coordinator, name: "rabbitNotes")
         config.userContentController.add(context.coordinator, name: "rabbitAudio")
+        config.userContentController.add(context.coordinator, name: "rabbitIdentity")
         let webView = WKWebView(frame: .zero, configuration: config)
         bridge.webView = webView
         webView.navigationDelegate = context.coordinator
@@ -304,11 +333,15 @@ private struct StudioWebView: UIViewRepresentable {
         let bridge: StudioBridge
         init(bridge: StudioBridge) { self.bridge = bridge }
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == "rabbitNotes" || message.name == "rabbitAudio" else { return }
+            guard message.name == "rabbitNotes" || message.name == "rabbitAudio" || message.name == "rabbitIdentity" else { return }
             Task { @MainActor in
                 if message.name == "rabbitAudio" { bridge.handleAudio(message) }
+                else if message.name == "rabbitIdentity" { bridge.handleIdentity(message) }
                 else { bridge.handle(message) }
             }
+        }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            bridge.pushIdentityState()
         }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

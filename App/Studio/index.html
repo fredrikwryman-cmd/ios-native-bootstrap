@@ -412,10 +412,10 @@ body>.toolbar,.hint,.stage::before{display:none!important}
 
               <header class="header">
                 <button class="back" id="backBtn" aria-label="Tillbaka till chattar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg><span class="back-count">3</span></button>
-                <button class="contact" id="contactBtn" aria-label="Kontaktinfo för Alex">
-                  <span class="avatar" aria-hidden="true">A</span>
-                  <span class="c-name">Alex<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></span>
-                  <span class="e2ee"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>End-to-end-krypterat</span>
+                <button class="contact" id="contactBtn" aria-label="Öppna identitet och kontakter">
+                  <span class="avatar" id="contactAvatar" aria-hidden="true">A</span>
+                  <span class="c-name"><span id="contactName">Alex</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></span>
+                  <span class="e2ee"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg><span id="contactEncryption">Lokal chattdemo · ej E2EE</span></span>
                 </button>
                 <button class="icon-btn" id="callBtn" aria-label="Krypterat samtal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.5l6-3.5v10l-6-3.5"/></svg></button>
               </header>
@@ -1026,7 +1026,18 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && cur) close
 
 /* ---------- Header actions ---------- */
 $('#backBtn').addEventListener('click', () => toast('3 olästa chattar', I.info));
-$('#contactBtn').addEventListener('click', () => toast('Säkerhetsnummer verifierat', I.shield));
+$('#contactBtn').addEventListener('click', () => {
+  window.webkit?.messageHandlers?.rabbitIdentity?.postMessage({ action: 'openIdentity' });
+});
+window.rabbitNativeIdentityEvent = data => {
+  const name = data.activeContactName || ('Ditt ID: ' + (data.myName || ''));
+  $('#contactName').textContent = name;
+  $('#contactAvatar').textContent = (data.activeContactName || data.myName || '?').trim().charAt(0).toUpperCase();
+  $('#contactEncryption').textContent = data.activeContactName
+    ? (data.activeContactVerified ? 'Identitet verifierad · chattdemo ej E2EE' : 'Identitet ej verifierad · chattdemo ej E2EE')
+    : 'Din enhetsidentitet · chattdemo ej E2EE';
+};
+window.webkit?.messageHandlers?.rabbitIdentity?.postMessage({ action: 'getIdentity' });
 $('#callBtn').addEventListener('click', () => toast('Krypterade samtal kommer snart', I.lock));
 
 /* ---------- Seed ---------- */
