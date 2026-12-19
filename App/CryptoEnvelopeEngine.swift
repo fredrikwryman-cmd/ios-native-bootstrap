@@ -139,7 +139,23 @@ final class RelayClient {
 
     func send(_ envelope: EncryptedEnvelope) async throws {
         let body = try JSONEncoder().encode(SendRequest(envelope: envelope))
-        guard body.count  Data {
+                if body.count - Self.maxPayloadBytes > 0 { throw RelayError.payloadTooLarge }
+        var req = URLRequest(url: baseURL.appendingPathComponent("api/relay/send"))
+        req.httpMethod = "POST"; req.setValue("application/json", forHTTPHeaderField: "Content-Type"); req.httpBody = body
+        let (data, response): (Data, URLResponse)
+        do { (data, response) = try await session.data(for: req) } catch { throw RelayError.networkFailure }
+        guard let http = response as? HTTPURLResponse else { throw RelayError.networkFailure }
+        switch http.statusCode {
+        case 200:
+            guard (try? JSONDecoder().decode(SendResponse.self, from: data))?.ok == true else { throw RelayError.rejected(200) }
+        case 413: throw RelayError.payloadTooLarge
+        case 429: throw RelayError.mailboxFull
+        case 503: throw RelayError.relayFull
+        default: throw RelayError.rejected(http.statusCode)
+        }
+    }
+
+    func buildFetchBody(identity: IdentityManager = .shared, now: Int = Int(Date().timeIntervalSince1970)) throws -> Data {
         let recID = identity.recipientID
         let dhB64 = identity.dhPrivateKey.publicKey.rawRepresentation.base64EncodedString()
         let sigB64 = identity.sigPrivateKey.publicKey.rawRepresentation.base64EncodedString()
