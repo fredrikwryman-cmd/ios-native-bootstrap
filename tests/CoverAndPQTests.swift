@@ -161,10 +161,9 @@ struct CoverAndPQTests {
             preconditionFailure("FAIL: koerna kunde inte skapas")
         }
 
-        func wireBytes(_ env: EncryptedEnvelope) -> Int {
-            guard let combined = Data(base64Encoded: env.ciphertext) else { preconditionFailure("FAIL: base64") }
-            return combined.count - 16 - 12
-        }
+        // Samma matt som kuverttesterna anvant sedan Etapp 09: hela den forseglade ladan som gar ut pa
+        // traden, nonce och tagg inraknade. Det ar den siffran en observator ser.
+        func wireBytes(_ env: EncryptedEnvelope) -> Int { Data(base64Encoded: env.ciphertext)?.count ?? -1 }
 
         let cover = try CryptoEnvelopeEngine.sealCover(toQueue: bobInbox.queueId, recipientDHPubBase64: bobDHB64,
                                                        recipientSigPubBase64: bobSigB64, sender: alice)
