@@ -23,8 +23,8 @@ printf '%s\n' "$ASC_KEY_P8" > "$keyfile"
 chmod 600 "$keyfile"
 openssl pkey -in "$keyfile" -noout
 unset ASC_KEY_P8
-# Remove only expired Apple signing certificates. Do not revoke active certificates:
-# they can sign other apps and cannot be attributed safely to this workflow.
+# Inventory signing certificates; clean expired and explicitly scoped API-created development duplicates.
+# Active distribution certificates and certificates without the API marker are never revoked.
 python3 - "$keyfile" "$ASC_KEY_ID" "$ASC_ISSUER_ID" <<'PY'
 import base64, datetime, json, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
@@ -69,32 +69,66 @@ def request(url, method='GET'):
     except urllib.error.HTTPError as error:
         print('Certificate preflight failed: HTTP', error.code, file=sys.stderr)
         raise
-# Only expired certificates are safe to remove automatically.
-# Active certificates may be shared across applications and machines.
+# Inventory every certificate. Revoke expired entries and strictly scoped
+# active API-created development duplicates; never revoke active distribution.
 cutoff = datetime.datetime.now(datetime.timezone.utc)
 url = base+'/v1/certificates?limit=200'
 expired = []
+candidates = {'DEVELOPMENT': [], 'IOS_DEVELOPMENT': []}
+seen = set()
 while url:
     page = request(url)
     for cert in page.get('data', []):
+        cert_id = cert.get('id')
+        if not cert_id or cert_id in seen:
+            raise RuntimeError('Missing or repeated certificate ID; refusing cleanup')
+        seen.add(cert_id)
         attrs = cert.get('attributes', {})
+        cert_type = attrs.get('certificateType', '')
+        name = attrs.get('displayName') or attrs.get('name') or ''
         expiry = attrs.get('expirationDate')
+        # Never print certificateContent, private keys, JWT or Authorization.
+        print('Certificate: ID=%s type=%s name=%s expirationDate=%s' %
+              (cert_id, cert_type, name, expiry), flush=True)
         if not expiry:
             continue
         try:
             date = datetime.datetime.fromisoformat(expiry.replace('Z','+00:00'))
-        except ValueError:
+            if date.tzinfo is None:
+                continue
+        except (ValueError, AttributeError):
             continue
-        if date < cutoff:
-            expired.append(cert['id'])
-    url = page.get('links', {}).get('next')
-    if url and not url.startswith(base+'/v1/certificates'):
+        if date <= cutoff:
+            expired.append(cert_id)
+        elif cert_type in candidates and 'Created via API' in name:
+            candidates[cert_type].append((date, cert_id))
+    next_url = page.get('links', {}).get('next')
+    if next_url and not next_url.startswith(base+'/v1/certificates?'):
         raise RuntimeError('Unexpected certificate pagination URL')
+    url = next_url
+
+# Apple does not provide creation time in this response. For certificates of
+# the same type, later expiration is used as the age proxy. If the newest
+# expiration is tied, do not delete any active entries in that group.
+duplicates = []
+for cert_type, entries in candidates.items():
+    if len(entries) < 2:
+        continue
+    newest_expiry = max(date for date, _ in entries)
+    if sum(date == newest_expiry for date, _ in entries) != 1:
+        print('Skipping ambiguous newest certificate for type:', cert_type)
+        continue
+    keep_id = next(cert_id for date, cert_id in entries if date == newest_expiry)
+    print('Keeping newest API-created %s certificate: %s' % (cert_type, keep_id))
+    duplicates.extend(cert_id for date, cert_id in entries if cert_id != keep_id)
+
 print('Expired certificates eligible for removal:', len(expired))
-for cert_id in expired:
+print('Active API-created development duplicates eligible for removal:', len(duplicates))
+for cert_id in expired + duplicates:
     request(base+'/v1/certificates/'+urllib.parse.quote(cert_id, safe=''), 'DELETE')
-    print('Removed expired certificate:', cert_id)
-print('Active certificates preserved (may be shared by other apps).')
+    print('Revoked certificate:', cert_id)
+print('Active distribution and non-API-created certificates preserved.')
+
 PY
 auth=(-allowProvisioningUpdates -authenticationKeyPath "$keyfile" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 xcodebuild -project Bootstrap.xcodeproj -scheme Bootstrap -configuration Release -destination 'generic/platform=iOS' -archivePath "$work/Bootstrap.xcarchive" \
