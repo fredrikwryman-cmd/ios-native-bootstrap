@@ -1,34 +1,39 @@
 import AVFoundation
 
-/// Local-only prototype: microphone -> offline native pitch transform -> gate -> speaker.
-/// No network transport, file output, or JS connection.
+/// Capture -> native Dimma processing -> authenticated gate -> in-memory clip.
+/// No raw monitor, network transport, file output, or JS PCM API.
 @MainActor
 final class AudioPipeline {
-    enum PipelineError: Error { case permissionDenied, invalidBuffer }
+    enum PipelineError: Error { case permissionDenied, invalidBuffer, noVerifiedAudio }
+    struct Clip { let samples: [Float]; let rate: Double }
     private let permissions = AudioSessionManager()
     private let modifier = VoiceModifier()
     private let gate = AudioEgressGate()
     private let playback = AudioPlayback()
     private let capture = AVAudioEngine()
     private var session: AudioEgressGate.Session?
+    private var signer: AudioEgressGate.Signer?
+    private var recorded: [Float] = []
+    private var recordedRate: Double?
     private var recording = false
     private var tapInstalled = false
+    private var generation: UInt64 = 0
     private var interruptionObserver: NSObjectProtocol?
 
     init() {
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.stop() }
+            Task { @MainActor [weak self] in self?.cancel() }
         }
     }
-
     func start() async throws {
-        stop()
+        cancel()
+        let attempt = generation
         guard await permissions.requestMicrophone() else {
-            gate.block()
-            throw PipelineError.permissionDenied
+            cancel(); throw PipelineError.permissionDenied
         }
+        guard generation == attempt else { throw PipelineError.invalidBuffer }
         do {
             try permissions.configure()
             let input = capture.inputNode
@@ -36,49 +41,57 @@ final class AudioPipeline {
             guard format.commonFormat == .pcmFormatFloat32, format.channelCount > 0 else {
                 throw PipelineError.invalidBuffer
             }
-            let current = gate.begin(profile: .dimma)
-            session = current
+            let pair = gate.begin(profile: .dimma)
+            session = pair.0; signer = pair.1
             input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
-                // Audio callback never routes raw input to a player or network sink.
                 guard let channel = buffer.floatChannelData?[0] else { return }
                 let samples = Array(UnsafeBufferPointer(start: channel,
                                                         count: Int(buffer.frameLength)))
                 Task { @MainActor [weak self] in
-                    self?.process(samples, rate: format.sampleRate, session: current)
+                    self?.process(samples, rate: format.sampleRate, generation: attempt)
                 }
             }
             tapInstalled = true
             try capture.start()
             recording = true
         } catch {
-            stop()
-            throw error
+            cancel(); throw error
         }
     }
-
-    private func process(_ raw: [Float], rate: Double, session current: AudioEgressGate.Session) {
-        guard recording, session == current else { return }
+    private func process(_ raw: [Float], rate: Double, generation attempt: UInt64) {
+        guard recording, generation == attempt,
+              let current = session, let signer = signer else { return }
         do {
-            let processed = try modifier.transform(raw, sampleRate: rate)
-            guard gate.accept(raw: raw, transformed: processed, sampleRate: rate,
-                              session: current, profile: modifier.profile) else {
-                stop()
-                return
+            let signed = try modifier.transformAndSign(raw, sampleRate: rate, signer: signer)
+            guard gate.accept(signed, session: current),
+                  let verified = gate.dequeue(session: current),
+                  recorded.count + verified.samples.count <= 48_000 * 120,
+                  recordedRate == nil || recordedRate == verified.sampleRate else {
+                cancel(); return
             }
-            try playback.playNext(from: gate, session: current)
+            recordedRate = verified.sampleRate
+            recorded.append(contentsOf: verified.samples)
         } catch {
-            stop()
+            cancel()
         }
     }
-
-    func stop() {
-        recording = false
-        session = nil
-        gate.block()
-        if tapInstalled {
-            capture.inputNode.removeTap(onBus: 0)
-            tapInstalled = false
+    func commit() throws -> Clip {
+        guard recording, let rate = recordedRate, !recorded.isEmpty else {
+            cancel(); throw PipelineError.noVerifiedAudio
         }
+        let clip = Clip(samples: recorded, rate: rate)
+        cancel()
+        return clip
+    }
+    func play(_ clip: Clip) throws { try playback.play(samples: clip.samples, rate: clip.rate) }
+    func stopPlayback() { playback.stop() }
+    func cancel() {
+        generation &+= 1
+        recording = false; session = nil; signer = nil
+        gate.block()
+        recorded.removeAll(keepingCapacity: false)
+        recordedRate = nil
+        if tapInstalled { capture.inputNode.removeTap(onBus: 0); tapInstalled = false }
         capture.stop()
         playback.stop()
         permissions.deactivate()
