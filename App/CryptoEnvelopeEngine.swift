@@ -107,7 +107,7 @@ final class CryptoEnvelopeEngine {
         )
 
         let plaintext = try JSONEncoder().encode(inner)
-        let sealedBox = try ChaCha20Poly1305.seal(plaintext, using: symmetricKey)
+        let sealedBox = try ChaChaPoly.seal(plaintext, using: symmetricKey)
         let cipherB64 = sealedBox.combined.base64EncodedString()
 
         let recID = recipientID(for: recipientPubData)
@@ -164,7 +164,7 @@ final class CryptoEnvelopeEngine {
         guard let ephData = Data(base64Encoded: envelope.ephemeralPub),
               let ephPub = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: ephData),
               let combinedData = Data(base64Encoded: envelope.ciphertext),
-              let sealedBox = try? ChaCha20Poly1305.SealedBox(combined: combinedData) else {
+              let sealedBox = try? ChaChaPoly.SealedBox(combined: combinedData) else {
             throw EnvelopeError.corruptedCiphertext
         }
 
@@ -178,7 +178,7 @@ final class CryptoEnvelopeEngine {
             outputByteCount: 32
         )
 
-        let plaintext = try ChaCha20Poly1305.open(sealedBox, using: symmetricKey)
+        let plaintext = try ChaChaPoly.open(sealedBox, using: symmetricKey)
         let inner = try JSONDecoder().decode(InnerMessage.self, from: plaintext)
 
         if inner.kind == "text" {
