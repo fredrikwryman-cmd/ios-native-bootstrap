@@ -7,8 +7,8 @@ final class StudioBridge: ObservableObject {
     weak var webView: WKWebView?
     @Published var reader: StudioReaderRoute?
     private struct NoteEntry {
-        let url: URL
-        let revoke: String
+        var url: URL?
+        var revoke: String?
         var generation: UInt64 = 0
         var inFlight = false
         var terminal = false
@@ -44,20 +44,21 @@ final class StudioBridge: ObservableObject {
             }
         case "open":
             guard let id = payload["id"] as? String, reader == nil,
-                  var note = notes[id], !note.inFlight, !note.terminal else { return }
+                  var note = notes[id], let url = note.url,
+                  !note.inFlight, !note.terminal else { return }
             note.generation &+= 1
             note.inFlight = true
             notes[id] = note
             activeReaderID = id
-            reader = StudioReaderRoute(id: id, url: note.url, generation: note.generation)
+            reader = StudioReaderRoute(id: id, url: url, generation: note.generation)
         case "revoke":
             guard let id = payload["id"] as? String, reader?.id != id,
-                  var note = notes[id], !note.inFlight, !note.terminal else { return }
+                  var note = notes[id], let fragment = note.revoke,
+                  !note.inFlight, !note.terminal else { return }
             note.generation &+= 1
             note.inFlight = true
             notes[id] = note
             let generation = note.generation
-            let fragment = note.revoke
             Task {
                 do {
                     try await NativeNotesAPI.revoke(fragment)
@@ -65,6 +66,8 @@ final class StudioBridge: ObservableObject {
                           current.inFlight, !current.terminal else { return }
                     current.inFlight = false
                     current.terminal = true
+                    current.url = nil
+                    current.revoke = nil
                     notes[id] = current
                     send(["event": "status", "id": id, "status": "revoked", "generation": generation])
                 } catch {
@@ -87,6 +90,8 @@ final class StudioBridge: ObservableObject {
         case .opened:
             note.terminal = true
             note.inFlight = false
+            note.url = nil
+            note.revoke = nil
             notes[id] = note
             send(["event": "status", "id": id, "status": "opened", "generation": generation])
         case .unavailable:
