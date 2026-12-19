@@ -5,36 +5,52 @@ struct AudioEgressGateTests {
     static func main() {
         let gate = AudioEgressGate()
         let raw: [Float] = [0.1, 0.2, -0.3, 0.4]
-        let modified: [Float] = [0.05, 0.15, -0.2, 0.3]
+        let processed: [Float] = [0.05, 0.15, -0.2, 0.3]
         precondition(gate.isBlocked)
         gate.uiStateChanged("tx")
-        precondition(gate.isBlocked)
-        let first = gate.begin(profile: .dimma)
-        precondition(!gate.accept(raw: raw, transformed: raw, sampleRate: 48_000,
-                                  session: first, profile: .dimma))
-        precondition(gate.isBlocked)
+        gate.uiStateChanged("preview")
+        precondition(gate.isBlocked, "UI must never authorize audio")
+
+        let (first, signer) = gate.begin(profile: .dimma)
+        let valid = signer.sign(processed, sampleRate: 48_000)
+        let tampered = AudioEgressGate.SignedFrame(
+            samples: raw, sampleRate: valid.sampleRate,
+            sessionID: valid.sessionID, sequence: valid.sequence,
+            profile: valid.profile, mac: valid.mac)
+        precondition(!gate.accept(tampered, session: first), "tampered PCM rejected")
+        precondition(gate.isBlocked, "bad MAC blocks session")
         precondition(gate.dequeue(session: first) == nil)
-        let second = gate.begin(profile: .dimma)
-        precondition(gate.accept(raw: raw, transformed: modified, sampleRate: 48_000,
-                                 session: second, profile: .dimma))
-        precondition(gate.dequeue(session: second)?.samples == modified)
-        precondition(gate.accept(raw: raw, transformed: modified, sampleRate: 48_000,
-                                 session: second, profile: .dimma))
+
+        let (second, signer2) = gate.begin(profile: .dimma)
+        let valid2 = signer2.sign(processed, sampleRate: 48_000)
+        let unsigned = AudioEgressGate.SignedFrame(
+            samples: processed, sampleRate: 48_000,
+            sessionID: valid2.sessionID, sequence: valid2.sequence,
+            profile: .dimma, mac: Data())
+        precondition(!gate.accept(unsigned, session: second), "unsigned rejected")
+        precondition(gate.isBlocked)
+
+        let (third, signer3) = gate.begin(profile: .dimma)
+        let good = signer3.sign(processed, sampleRate: 48_000)
+        precondition(gate.accept(good, session: third), "signed PCM accepted")
+        precondition(gate.dequeue(session: third)?.samples == processed)
+        precondition(!gate.accept(good, session: third), "replay rejected")
+        precondition(gate.isBlocked)
+
+        let (fourth, signer4) = gate.begin(profile: .dimma)
+        let good4 = signer4.sign(processed, sampleRate: 48_000)
+        precondition(gate.accept(good4, session: fourth))
         gate.block()
+        precondition(gate.isBlocked && gate.dequeue(session: fourth) == nil,
+                     "cancel purges queued PCM")
+        precondition(!gate.accept(signer4.sign(processed, sampleRate: 48_000),
+                                  session: fourth), "stale session rejected")
         precondition(gate.isBlocked)
-        precondition(gate.dequeue(session: second) == nil)
-        let third = gate.begin(profile: .dimma)
-        precondition(!gate.accept(raw: raw, transformed: modified, sampleRate: 48_000,
-                                  session: second, profile: .dimma))
+
+        let (fifth, signer5) = gate.begin(profile: .dimma)
+        precondition(!gate.accept(signer5.sign([Float.nan], sampleRate: 48_000),
+                                  session: fifth), "invalid PCM rejected")
         precondition(gate.isBlocked)
-        let fourth = gate.begin(profile: .dimma)
-        precondition(!gate.accept(raw: raw, transformed: [Float.nan, 0, 0, 0],
-                                  sampleRate: 48_000, session: fourth, profile: .dimma))
-        precondition(gate.isBlocked)
-        let fifth = gate.begin(profile: .dimma)
-        precondition(!gate.accept(raw: raw, transformed: modified, sampleRate: 0,
-                                  session: fifth, profile: .dimma))
-        precondition(gate.isBlocked)
-        print("PASS: default blocked, UI no-op, raw rejected, processed accepted, stop clears, stale session and invalid frames blocked")
+        print("PASS: default blocked, UI no-op, HMAC tampering, unsigned, replay, session reset, buffer purge")
     }
 }
