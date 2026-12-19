@@ -415,6 +415,7 @@ struct ChatsTabView: View {
     @ObservedObject var bridge: StudioBridge
     @ObservedObject var store: ContactStore
     @State private var activeChatContact: TrustedContact?
+    @State private var showChat = false
     var body: some View {
         NavigationStack {
             Group {
@@ -428,7 +429,7 @@ struct ChatsTabView: View {
                 } else {
                     List {
                         ForEach(store.contacts) { contact in
-                            Button { store.selectedContactID = contact.id; bridge.pushIdentityState(); activeChatContact = contact } label: {
+                            Button { store.selectedContactID = contact.id; bridge.pushIdentityState(); activeChatContact = contact; showChat = true } label: {
                                 HStack(spacing: 12) {
                                     Circle().fill(Color.green.opacity(0.18)).frame(width: 40, height: 40).overlay(Text(String(contact.name.prefix(1)).uppercased()).font(.headline).foregroundStyle(.green))
                                     VStack(alignment: .leading, spacing: 3) { Text(contact.name).font(.headline).foregroundStyle(.primary); Text(contact.verified ? "Verifierad kontakt · E2EE" : "Overifierad · E2EE").font(.caption).foregroundStyle(contact.verified ? .green : .secondary) }
@@ -442,7 +443,7 @@ struct ChatsTabView: View {
             }
             .navigationTitle("Chattar").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { bridge.showIdentitySheet = true } label: { Label("Lägg till kontakt", systemImage: "plus") } } }
-            .navigationDestination(item: $activeChatContact) { contact in StudioChatScreen(bridge: bridge, contact: contact) }
+            .navigationDestination(isPresented: $showChat) { if let contact = activeChatContact { StudioChatScreen(bridge: bridge, contact: contact) } }
         }
     }
 }
