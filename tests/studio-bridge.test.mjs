@@ -11,6 +11,9 @@ const lockSwift = read('App/StealthLock.swift');
 const physicsSwift = read('App/GesturePadPhysics.swift');
 const lensSwift = read('App/AvatarLens.swift');
 const avatarSwift = read('App/AvatarView.swift');
+// ETAPP 18
+const coverSwift = read('App/CoverTraffic.swift');
+const plist = read('App/Info.plist');
 // Normaliserade radslut: filen checkas ut med CRLF pa Windows, och blocken nedan klipps ut pa
 // radslut. Pa runnern ar den LF. Testet ska mata koden, inte utcheckningens radslut.
 const html = readFileSync('App/Studio/index.html', 'utf8').replace(/\r\n/g, '\n');
@@ -350,9 +353,89 @@ assert.ok(/\.clipShape\(AvatarView\.shape\(side: side\)\)/.test(avatarSwift),
   'appens avatar ska klippas med den gemensamma formen');
 assert.ok(!/\.clipShape\(Circle\(\)\)/.test(avatarSwift), 'ingen avatar får vara en cirkel längre');
 
+
+// ---------- ETAPP 18: headern, brusflodet och exportdeklarationen ----------
+
+// Raden sjalv: satt hojd, satt padding, tva grupper och ingenting daremellan.
+assert.ok(/\.header\{[^}]*height:52px/.test(html), 'headern ska vara 52 pt hög');
+assert.ok(/\.header\{[^}]*padding:0 12px/.test(html), 'headern ska ha 12 pt sidluft');
+assert.ok(/\.header\{[^}]*align-items:center/.test(html), 'allt i raden ska ligga mitt i höjdled');
+assert.ok(/\.header\{[^}]*justify-content:space-between/.test(html), 'grupperna ska gå ut mot var sin kant');
+assert.ok(/\.hd-left,\.hd-right\{display:flex;align-items:center;gap:10px/.test(html),
+  'båda grupperna ska vara rader med 10 pt mellan delarna');
+
+// Ett matt for alla fyra runda elementen, skrivet pa ETT stalle. Star de i var sin regel glider de isär
+// vid nasta andring, vilket ar precis hur de hamnade olika stora fran borjan.
+const sizeRule = html.match(/\.icon-btn,\.back,\.avatar\{([^}]*)\}/);
+assert.ok(sizeRule, 'de fyra runda elementen ska dela en måttregel');
+assert.ok(/width:36px/.test(sizeRule[1]) && /height:36px/.test(sizeRule[1]),
+  'alla fyra ska vara 36 x 36 pt');
+assert.ok(/flex-shrink:0/.test(sizeRule[1]), 'inget av dem får krympa när namnet är långt');
+
+// En ikonstorlek och en streckbredd for de tre atgardsknapparna, ocksa pa ett stalle.
+const iconRule = html.match(/\.icon-btn svg,\.back svg\{([^}]*)\}/);
+assert.ok(iconRule, 'ikonerna ska dela en storleksregel');
+assert.ok(/width:18px/.test(iconRule[1]) && /height:18px/.test(iconRule[1]),
+  'ikonerna ska vara 18 x 18 pt');
+assert.ok(/stroke-width:2\b/.test(iconRule[1]), 'ikonerna ska ha samma streckbredd');
+
+// Ingen av de tre knapparna far bara med sig en egen streckbredd fran markupen: da slar attributet
+// CSS-regeln och de vager olika igen.
+// Sidan har mer an en header; ta den som borjar vid chattens egen oppningstagg.
+const headerStart = html.indexOf('<header class="header">');
+const headerMarkup = html.slice(headerStart, html.indexOf('</header>', headerStart));
+assert.ok(!/stroke-width="2\.4"/.test(headerMarkup), 'tillbaka-pilen ska inte bära en egen streckbredd');
+assert.ok(/class="hd-left"/.test(headerMarkup) && /class="hd-right"/.test(headerMarkup),
+  'headern ska ha en vänster- och en högergrupp');
+// Vansterns tre delar i ordning, hogerns tva.
+assert.ok(headerMarkup.indexOf('id="backBtn"') < headerMarkup.indexOf('id="contactAvatar"'),
+  'tillbaka-knappen ska stå före avataren');
+assert.ok(headerMarkup.indexOf('id="contactAvatar"') < headerMarkup.indexOf('id="contactName"'),
+  'avataren ska stå före namnet');
+assert.ok(headerMarkup.indexOf('id="callBtn"') < headerMarkup.indexOf('id="burnBtn"'),
+  'videoknappen ska stå före BURN');
+assert.ok(headerMarkup.indexOf('class="hd-right"') > headerMarkup.indexOf('id="contactName"'),
+  'högergruppen ska komma efter vänstergruppen');
+
+// Brickan med antalet olasta ligger OVANPA knappen, sa knappens yttermatt star kvar.
+assert.ok(/\.back-count\{position:absolute/.test(html),
+  'antalet olästa ska ligga ovanpå knappen, inte bredvid den och göra den bredare');
+
+// BURN behaller sin farg. Samma matt betyder inte samma utseende.
+assert.ok(/\.burn\{color:#E5484D!important;background:rgba\(229,72,77,\.12\)!important\}/.test(html),
+  'BURN ska vara röd trots att den har samma mått som de andra');
+
+// Brusflodet: en parad kontakt ar inte langre ett villkor.
+assert.ok(/var shouldSend: Bool \{ enabled && foreground && unlocked && circuitUp \}/.test(coverSwift),
+  'brus ska gå ut utan att en kontakt är parad');
+assert.ok(!/hasDestination/.test(coverSwift),
+  'det gamla destinationsvillkoret ska vara borta, inte bara kringgått');
+assert.ok(/Aktiv: till en egen decoy-kö/.test(coverSwift),
+  'statusraden ska säga när bruset går till en decoy-kö');
+assert.ok(/final class CoverDecoy/.test(coverSwift), 'det ska finnas en decoy-destination');
+assert.ok(/Curve25519\.KeyAgreement\.PrivateKey\(\)/.test(coverSwift),
+  'decoyns mottagare ska vara ett riktigt kastnyckelpar');
+// Koden utan kommentarer: prosan far namna nyckelringen, koden far inte rora den.
+const coverCode = coverSwift.replace(/\/\/[^\n]*/g, '');
+assert.ok(!/SecItem|Keychain|store\.write|UserDefaults|FileManager/.test(coverCode),
+  'decoy-nyckeln får aldrig skrivas ned någonstans');
+assert.ok(/CoverDecoy\.shared/.test(swift) && /sealCover\(toQueue: queue/.test(swift),
+  'attrappen ska gå till decoy-kön när ingen parning finns');
+
+// Exportdeklarationen stammer mot det appen faktiskt gor.
+assert.ok(/<key>ITSAppUsesNonExemptEncryption<\/key><true\/>/.test(plist),
+  'appen använder kryptering utanför Apples undantag och ska deklarera det');
+// Plisten utan XML-kommentarer: anteckningen om varfor koden saknas ar inte en kod.
+const plistKeys = plist.replace(/<!--[\s\S]*?-->/g, '');
+assert.ok(!/<key>ITSEncryptionExportComplianceCode<\/key>/.test(plistKeys),
+  'ingen påhittad efterlevnadskod får ligga i Info.plist: den faller vid uppladdning');
+
 console.log('PASS: open/revoke guard model, stale generations and JS timer cancellation, '
   + 'burn-after-reading countdown and deletion, DOM wipe on Stealth Lock, closed system notices, '
   + 'light theme pushed from native and a chat that reaches the bottom edge, '
   + 'three-stage typing bubble that morphs into the message, an encrypted typing signal, '
   + 'a two-sided folding ticket that keeps real plaintext out of the DOM, '
-  + 'a 3x3 pattern pad with measurable physics and one avatar shape everywhere');
+  + 'a 3x3 pattern pad with measurable physics and one avatar shape everywhere, '
+  + 'a symmetric chat header whose four round elements share one size rule, '
+  + 'cover traffic that no longer falls silent without a pairing, '
+  + 'and an export declaration that matches what the app actually does');

@@ -16,6 +16,7 @@ xcrun --sdk macosx swiftc -parse-as-library \
   App/VoiceMemoWaveform.swift \
   App/AvatarLens.swift \
   App/GesturePadPhysics.swift \
+  App/GestureEnrollmentFlow.swift \
   App/DropInbox.swift \
   tests/StealthLockTests.swift \
   -o "$tmp/stealth-lock-tests"

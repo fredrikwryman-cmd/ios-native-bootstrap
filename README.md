@@ -10,3 +10,28 @@ Inte ett produktnamn. Ingen äldre appkod. Ingen extern appdependency eller proj
 6. Först efter lyckat telefonprov: ändra `version.env` till 0.1.1 och 2; i SwiftUI lägg till texten Uppdatering verifierad och en tydlig färgändring (t.ex. `.tint(.orange)` på VStack). Commit, kör samma manuella workflow, uppdatera samma app från TestFlight, öppna och verifiera. Spara commit, bygglogg och skärmbild. Build 2 har ITSAppUsesNonExemptEncryption=false för den minimala testappen utan egna krypteringsalgoritmer; ompröva för den framtida produkten.
 
 Stopp: ingen ny distribution om konto, budget eller signering inte godkänts. Leverans 01 godkänd efter båda telefonproven. Ingen ytterligare byggstart krävs för denna leverans. Testprojektet är inte en produktionsapp. Apple varnade vid båda uppladdningarna om krav på iOS 27 SDK/Xcode 27 från april 2027; inga uppladdningsfel.
+
+## Export compliance
+
+`ITSAppUsesNonExemptEncryption` står på `true` sedan Etapp 18. Appen använder
+kryptering som ligger utanför Apples undantag för enbart standardiserad
+HTTPS/TLS: Curve25519 för nyckelöverenskommelse och signaturer,
+ChaCha20-Poly1305 för innehållet, en egen dubbelratchet per meddelande, en
+sträckt konstant-tids-hashning av mönsterlåset, och Tor som transport.
+
+`ITSEncryptionExportComplianceCode` är med flit **inte** satt. Den koden
+existerar först efter ett CCATS- eller ERN-beslut från amerikanska BIS, och ett
+påhittat värde får uppladdningen att falla eller granskningen att backa.
+
+Så länge nyckeln saknas görs deklarationen i App Store Connect, under
+App Information → Export Compliance. Frågorna att svara på där:
+
+- Använder appen kryptering? **Ja.**
+- Är det enbart kryptering som Apple undantar (standard-HTTPS/TLS, kryptering
+  som ingår i iOS)? **Nej** — appen har egen E2EE ovanpå.
+- Är appen tillgänglig i Frankrike? Franska myndigheter har en egen
+  deklaration som behöver göras separat.
+
+När ett beslut finns: skriv in koden som
+`ITSEncryptionExportComplianceCode` i `App/Info.plist`, så slipper varje
+uppladdning frågan.

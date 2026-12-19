@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CryptoKit
 
 /// ETAPP 15: constant noise on the wire.
 ///
@@ -19,6 +20,46 @@ enum CoverTraffic {
     /// lands in, which is the entire point: idle and sending have to look the same, so a dummy that was
     /// any other size would be worse than sending nothing at all.
     static let wireBytes = 4096
+
+    /// ETAPP 18: a queue id drawn the same way a real one is: 32 random bytes as lowercase hex. The
+    /// relay cannot tell this apart from the queue of a pairing, because as far as the relay is
+    /// concerned a queue id is 64 hex characters and nothing else.
+    static func randomQueueId() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        for index in bytes.indices { bytes[index] = UInt8.random(in: 0...255) }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// ETAPP 18: somewhere to send noise when there is nobody to send it to.
+///
+/// Until now the noise stopped dead without a pairing, which handed a passive observer the one thing
+/// cover traffic exists to hide: a phone that goes quiet is a phone with no conversations, and a phone
+/// that starts making noise the day it goes quiet no longer is one. An app with nothing to say now says
+/// the same nothing as an app with somebody to say it to.
+///
+/// The destination is a throwaway. A keypair generated in memory at launch, never written to the
+/// keychain, never shared, never fetched from, and gone when the process is. That matters twice over:
+/// the dummy carries no relation at all to the real identity, and nothing about the device's actual
+/// pairings is told to the relay by sending it. It stays the same for as long as the app runs, because
+/// a fresh queue per packet would be its own fingerprint — a real conversation reuses one queue, so the
+/// noise has to as well.
+final class CoverDecoy {
+    static let shared = CoverDecoy()
+
+    /// The queue the noise is addressed to. Nobody listens on it.
+    let queueId: String
+    /// The recipient the dummy is sealed to. Thrown away with the process.
+    let dhPubBase64: String
+    let sigPubBase64: String
+
+    init(queueId: String = CoverTraffic.randomQueueId()) {
+        self.queueId = queueId
+        self.dhPubBase64 = Curve25519.KeyAgreement.PrivateKey()
+            .publicKey.rawRepresentation.base64EncodedString()
+        self.sigPubBase64 = Curve25519.Signing.PrivateKey()
+            .publicKey.rawRepresentation.base64EncodedString()
+    }
 }
 
 /// Everything that has to hold before a dummy packet may go out. A plain value so the rules can be
@@ -34,21 +75,22 @@ struct CoverTrafficConditions: Equatable {
     var unlocked = false
     /// The transport is fail-closed, so without a circuit there is nothing to send over.
     var circuitUp = false
-    /// A queue to send to. Without a pairing there is no queue, and inventing one would tell the relay
-    /// something true about this device.
-    var hasDestination = false
+    /// ETAPP 18: whether the noise is going to a pairing or to a decoy queue. It says nothing about
+    /// whether noise goes out at all — it always does once the four conditions above hold — and exists
+    /// only so the security centre can tell the user where it went. Making it a condition was the bug:
+    /// an app that falls silent exactly when it has no contacts has announced that it has none.
+    var pairedDestination = false
 
-    var shouldSend: Bool { enabled && foreground && unlocked && circuitUp && hasDestination }
+    var shouldSend: Bool { enabled && foreground && unlocked && circuitUp }
 
-    /// Why it is quiet, for the security centre. Order matters: the user is told the thing they can act
-    /// on first.
+    /// Why it is quiet, or where it is going, for the security centre. Order matters: the user is told
+    /// the thing they can act on first.
     var statusText: String {
         if !enabled { return "Av" }
         if !unlocked { return "Pausad: appen är låst" }
         if !foreground { return "Pausad: appen är i bakgrunden" }
         if !circuitUp { return "Pausad: ingen Tor-krets" }
-        if !hasDestination { return "Pausad: ingen kontakt att skicka till" }
-        return "Aktiv"
+        return pairedDestination ? "Aktiv: till en parad kontakt" : "Aktiv: till en egen decoy-kö"
     }
 }
 
@@ -120,7 +162,7 @@ final class CoverTrafficController: ObservableObject {
     func setForeground(_ on: Bool) { update { $0.foreground = on } }
     func setUnlocked(_ on: Bool) { update { $0.unlocked = on } }
     func setCircuitUp(_ on: Bool) { update { $0.circuitUp = on } }
-    func setHasDestination(_ on: Bool) { update { $0.hasDestination = on } }
+    func setPairedDestination(_ on: Bool) { update { $0.pairedDestination = on } }
 
     private func update(_ change: (inout CoverTrafficConditions) -> Void) {
         var next = conditions

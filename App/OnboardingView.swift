@@ -11,7 +11,7 @@ struct OnboardingView: View {
     enum Step: Int, CaseIterable { case intro, unlockGesture, duressGesture, profile }
 
     @State private var step: Step = .intro
-    @State private var firstDraw: UnlockGesture?
+    @State private var flow = GestureEnrollmentFlow(requiresCurrent: false)
     @State private var unlockGesture: UnlockGesture?
     @State private var duressGesture: UnlockGesture?
     @State private var hint = ""
@@ -84,11 +84,17 @@ struct OnboardingView: View {
             VStack(spacing: 8) {
                 Text(duress ? "Nödgest (valfri)" : "Hemlig upplåsningsgest")
                     .font(.title2.bold()).foregroundStyle(.white)
-                Text(duress
-                     ? "Rita en andra gest som öppnar appen och samtidigt raderar allt, tyst. Hoppa över om du inte vill ha en."
-                     : "Rita en bana över minst fyra punkter. Rita samma bana två gånger.")
+                // ETAPP 18: rubriken säger vilket av de två dragen som efterfrågas just nu. Att stå
+                // framför en tom ruta och läsa "rita samma bana två gånger" säger ingenting om var i
+                // de två man är.
+                Text(flow.title)
                     .font(.subheadline).foregroundStyle(.white.opacity(0.68))
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                if duress {
+                    Text("Den här gesten öppnar appen och raderar allt, tyst. Hoppa över om du inte vill ha en.")
+                        .font(.footnote).foregroundStyle(.white.opacity(0.52))
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(.top, 18)
 
@@ -100,56 +106,72 @@ struct OnboardingView: View {
                        }) { drawn in
                 record(drawn, duress: duress)
             }
+                // ETAPP 18: ny identitet varje gång ytan ska vara tom, så steg 2 börjar på en pad utan
+                // kvarvarande punkter, utan omdöme och utan frysning.
+                .id(flow.padGeneration)
                 .aspectRatio(1, contentMode: .fit)
                 .background(Color.white.opacity(0.03))
                 .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
                 .padding(.horizontal, 26)
 
-            Text(hint.isEmpty ? (firstDraw == nil ? "Rita gesten." : "Rita den en gång till.") : hint)
+            Text(hint.isEmpty ? stepHint : hint)
                 .font(.footnote)
                 .foregroundStyle(hint.isEmpty ? Color.white.opacity(0.6) : Color.orange)
                 .frame(height: 20)
 
             HStack(spacing: 12) {
                 if duress {
-                    Button("Hoppa över") { step = .profile }
+                    Button("Hoppa över") { skipDuress() }
                         .buttonStyle(.bordered).tint(.gray).controlSize(.large)
                 }
-                Button("Rita om") { firstDraw = nil; hint = "" }
-                    .buttonStyle(.bordered).tint(.gray).controlSize(.large)
+                if flow.canRestart {
+                    Button("Börja om") { flow.restart(); hint = "" }
+                        .buttonStyle(.bordered).tint(.gray).controlSize(.large)
+                }
             }
+            .frame(height: 50)
             .padding(.bottom, 26)
         }
         .padding(.horizontal, 10)
     }
 
-    private func record(_ drawn: UnlockGesture?, duress: Bool) {
-        guard let drawn else {
-            hint = "För kort. Banan måste röra minst \(UnlockGesture.minimumCells) punkter."
-            return
-        }
-        guard let first = firstDraw else {
-            firstDraw = drawn
-            hint = ""
-            return
-        }
-        guard first == drawn else {
-            firstDraw = nil
-            hint = "De två banorna var inte lika. Börja om."
-            return
-        }
-        firstDraw = nil
+    /// Vad som står under rutan i respektive steg, när inget fel står där i stället.
+    private var stepHint: String {
+        flow.stage == .confirm ? "Rita den en gång till." : "Rita en bana över minst \(UnlockGesture.minimumCells) punkter."
+    }
+
+    private func skipDuress() {
+        flow.restart()
         hint = ""
-        if duress {
-            guard drawn != unlockGesture else {
-                hint = "Nödgesten måste skilja sig från upplåsningsgesten."
-                return
+        step = .profile
+    }
+
+    private func record(_ drawn: UnlockGesture?, duress: Bool) {
+        switch flow.record(drawn) {
+        case .tooShort:
+            hint = "För kort. Banan måste röra minst \(UnlockGesture.minimumCells) punkter."
+        case .advanced:
+            hint = ""
+        case .mismatch:
+            hint = "De två banorna var inte lika. Börja om."
+        case .confirmed(let gesture):
+            hint = ""
+            if duress {
+                guard gesture != unlockGesture else {
+                    hint = "Nödgesten måste skilja sig från upplåsningsgesten."
+                    return
+                }
+                duressGesture = gesture
+                flow = GestureEnrollmentFlow(requiresCurrent: false)
+                step = .profile
+            } else {
+                unlockGesture = gesture
+                flow = GestureEnrollmentFlow(requiresCurrent: false)
+                step = .duressGesture
             }
-            duressGesture = drawn
-            step = .profile
-        } else {
-            unlockGesture = drawn
-            step = .duressGesture
+        case .wrongCurrent, .provenCurrent:
+            // Det finns ingen gammal gest att bevisa under onboarding.
+            break
         }
     }
 

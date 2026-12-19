@@ -43,28 +43,81 @@ struct CoverAndPQTests {
 
         // Varje villkor maste halla. Att slappa ett av dem ar inte en mindre strikt variant av brus utan
         // ett annat beteende: brus fran en last eller bakgrundad app ar i sig en signal.
-        var all = CoverTrafficConditions(enabled: true, foreground: true, unlocked: true, circuitUp: true, hasDestination: true)
+        var all = CoverTrafficConditions(enabled: true, foreground: true, unlocked: true, circuitUp: true,
+                                         pairedDestination: true)
         precondition(all.shouldSend, "FAIL: med allt pa plats ska brus ga ut")
-        precondition(all.statusText == "Aktiv", "FAIL: statusraden ska saga aktiv")
-        for drop in 0..<5 {
+        precondition(all.statusText == "Aktiv: till en parad kontakt", "FAIL: statusraden ska saga vart bruset gar")
+        for drop in 0..<4 {
             var one = all
             switch drop {
             case 0: one.enabled = false
             case 1: one.foreground = false
             case 2: one.unlocked = false
-            case 3: one.circuitUp = false
-            default: one.hasDestination = false
+            default: one.circuitUp = false
             }
             precondition(!one.shouldSend, "FAIL: villkor \(drop) ensamt ska racka for att tysta brusflodet")
-            precondition(one.statusText != "Aktiv", "FAIL: statusraden ska saga varfor det ar tyst")
+            precondition(!one.statusText.hasPrefix("Aktiv"), "FAIL: statusraden ska saga varfor det ar tyst")
         }
         precondition(CoverTrafficConditions().shouldSend == false, "FAIL: avstangt som standard")
         precondition(CoverTrafficConditions().statusText == "Av", "FAIL: avstangt ska sta som av, inte som pausat")
+
+        // ETAPP 18: en parad kontakt ar INTE langre ett villkor. Det var buggen: en app som tystnar
+        // precis nar den saknar kontakter har darmed berattat att den saknar dem, vilket ar exakt det
+        // brusflodet finns for att dolja.
+        var lonely = all
+        lonely.pairedDestination = false
+        precondition(lonely.shouldSend, "FAIL: brus ska ga ut aven utan parad kontakt")
+        precondition(lonely.statusText == "Aktiv: till en egen decoy-kö",
+                     "FAIL: statusraden ska saga att bruset gar till en decoy-ko, fick \(lonely.statusText)")
+        precondition(all.shouldSend == lonely.shouldSend,
+                     "FAIL: med och utan parning ska bete sig likadant pa traden")
 
         // Lasets paus namns fore bakgrundens: anvandaren ska fa veta det de kan gora nagot at forst.
         all.unlocked = false
         all.foreground = false
         precondition(all.statusText == "Pausad: appen är låst", "FAIL: laset namns forst, fick \(all.statusText)")
+
+
+        // =============== ETAPP 18: decoy-destinationen ===============
+
+        // Ko-id:t dras pa samma satt som ett riktigt: 32 slumpade byte som gemen hex. For relayet ar ett
+        // ko-id 64 hex-tecken och ingenting mer, sa den har inget att skilja dem at pa.
+        let decoyQueue = CoverTraffic.randomQueueId()
+        precondition(decoyQueue.count == 64, "FAIL: ett ko-id ar 64 tecken, fick \(decoyQueue.count)")
+        precondition(decoyQueue.allSatisfy { $0.isHexDigit && !$0.isUppercase },
+                     "FAIL: ko-id:t ska vara gemen hex")
+        var drawnQueues = Set<String>()
+        for _ in 0..<64 { drawnQueues.insert(CoverTraffic.randomQueueId()) }
+        precondition(drawnQueues.count == 64, "FAIL: tva dragningar ska aldrig ge samma ko")
+
+        // Mottagaren ar ett kastnyckelpar: riktiga Curve25519-nycklar, men inga som hor ihop med
+        // enhetens identitet och inga som nagonsin lamnar minnet.
+        let decoy = CoverDecoy()
+        precondition(decoy.queueId.count == 64 && decoy.queueId.allSatisfy { $0.isHexDigit && !$0.isUppercase },
+                     "FAIL: decoy-kon ska se ut som vilken ko som helst")
+        precondition(Data(base64Encoded: decoy.dhPubBase64)?.count == 32,
+                     "FAIL: decoy-mottagarens DH-nyckel ska vara 32 byte")
+        precondition(Data(base64Encoded: decoy.sigPubBase64)?.count == 32,
+                     "FAIL: decoy-mottagarens signaturnyckel ska vara 32 byte")
+        precondition(CoverDecoy().queueId != CoverDecoy().queueId,
+                     "FAIL: tva decoy-destinationer ska inte dela ko")
+        precondition(CoverDecoy().dhPubBase64 != CoverDecoy().dhPubBase64,
+                     "FAIL: varje decoy ska ha sitt eget kastnyckelpar")
+        precondition(decoy.queueId == decoy.queueId && decoy.dhPubBase64 == decoy.dhPubBase64,
+                     "FAIL: en och samma decoy ska ligga still sa lange appen kor")
+
+        // Och det viktiga: en attrapp till decoy-kon ar ett kuvert som vager exakt lika mycket pa traden
+        // som en attrapp till en parad kontakt. Vore den en enda byte annorlunda vore den varre an
+        // ingen attrapp alls, for da skulle just de paketen ga att plocka ut.
+        let decoySender = IdentityManager(ephemeral: true)
+        let toDecoy = try CryptoEnvelopeEngine.sealCover(toQueue: decoy.queueId,
+                                                         recipientDHPubBase64: decoy.dhPubBase64,
+                                                         recipientSigPubBase64: decoy.sigPubBase64,
+                                                         sender: decoySender)
+        precondition(toDecoy.kind == "text", "FAIL: en attrapp till decoy-kon ska se ut som ett textkuvert")
+        let decoyBytes = Data(base64Encoded: toDecoy.ciphertext)?.count ?? -1
+        precondition(decoyBytes == CoverTraffic.wireBytes,
+                     "FAIL: en attrapp till decoy-kon ska ligga i samma hink som varje annan attrapp, var \(decoyBytes)")
 
         // =============== Cover Traffic: intervallet ===============
 
@@ -93,7 +146,7 @@ struct CoverAndPQTests {
         controller.setForeground(true)
         controller.setUnlocked(true)
         controller.setCircuitUp(true)
-        controller.setHasDestination(true)
+        controller.setPairedDestination(true)
         precondition(!controller.isRunning && !ticker.isTicking, "FAIL: utan anvandarens reglage gar inget ut")
         precondition(sent == 0, "FAIL: ingenting far ga ut innan reglaget slas pa")
 
@@ -133,11 +186,17 @@ struct CoverAndPQTests {
         precondition(!controller.isRunning, "FAIL: utan Tor-krets ska brusflodet tystna")
         controller.setCircuitUp(true)
 
-        // Ingen kontakt att skicka till: ingen ko finns, och att hitta pa en vore att beratta nagot sant
-        // for relayet om den har telefonen.
-        controller.setHasDestination(false)
-        precondition(!controller.isRunning, "FAIL: utan kontakt ska brusflodet tystna")
-        controller.setHasDestination(true)
+        // ETAPP 18: att tappa parningen far inte langre tysta brusflodet. Attrapperna gar till en egen
+        // decoy-ko i stallet, och utifran ser det likadant ut.
+        precondition(controller.isRunning, "FAIL: brusflodet ska ga innan parningen tas bort")
+        let sentBeforeUnpairing = sent
+        controller.setPairedDestination(false)
+        precondition(controller.isRunning, "FAIL: utan parad kontakt ska brusflodet fortsatta")
+        ticker.elapse()
+        precondition(sent == sentBeforeUnpairing + 1, "FAIL: en attrapp ska ga ut aven utan parad kontakt")
+        precondition(controller.conditions.statusText == "Aktiv: till en egen decoy-kö",
+                     "FAIL: statusraden ska saga vart attrapperna gar")
+        controller.setPairedDestination(true)
 
         // Samma varde tva ganger ska inte starta om vantan: annars skulle varje ovidkommande handelse
         // flytta nasta attrapp framat och gora intervallet till allt annat an slumpmassigt.

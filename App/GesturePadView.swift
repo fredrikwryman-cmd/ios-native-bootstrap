@@ -289,6 +289,13 @@ struct GesturePad: View {
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.5)) { _ = popped.insert(cell) }
             }
         }
+        // ETAPP 18: och sedan slapper den. Fram till nu satte en accepterad gest `frozen` och lamnade den
+        // sa: ritytan visade kvar det gronmarkta monstret och tog inte emot en enda beroring till. Det ar
+        // precis det som hande i steg 2 av inspelningen. Bekraftelsen far sin halvsekund, sedan ar rutan
+        // tom och redo igen.
+        DispatchQueue.main.asyncAfter(deadline: .now() + GesturePadPhysics.acceptedHoldDuration) {
+            withAnimation(.easeOut(duration: 0.18)) { reset() }
+        }
     }
 
     private func refuse() {

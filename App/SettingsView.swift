@@ -126,7 +126,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Cover Traffic")
                 } footer: {
-                    Text("Skickar tomma attrapp-kuvert på \(CoverTraffic.wireBytes) byte var \(Int(CoverTrafficSchedule.minimum))–\(Int(CoverTrafficSchedule.maximum)):e sekund, i samma format som ett riktigt meddelande, så att en observatör inte kan se när du faktiskt skriver. Pausas direkt vid lås, bakgrundsläge och tappad krets. Kostar batteri och data.")
+                    Text("Skickar tomma attrapp-kuvert på \(CoverTraffic.wireBytes) byte var \(Int(CoverTrafficSchedule.minimum))–\(Int(CoverTrafficSchedule.maximum)):e sekund, i samma format som ett riktigt meddelande, så att en observatör inte kan se när du faktiskt skriver. Utan parad kontakt går attrapperna till en egen decoy-kö med ett kastnyckelpar som bara finns i minnet, så att en app utan kontakter låter precis som en app med. Pausas direkt vid lås, bakgrundsläge och tappad krets. Kostar batteri och data.")
                 }
 
                 // ETAPP 15: what the key exchange actually is on this device, not what it would be on a
@@ -214,59 +214,66 @@ struct GestureChangeView: View {
 
     @ObservedObject private var lock: StealthLock = .shared
     @Environment(\.dismiss) private var dismiss
-    @State private var firstDraw: UnlockGesture?
     @State private var hint = ""
-    @State private var stage: Stage = .verifyCurrent
-
-    /// Changing either gesture starts by proving you know the current one.
-    enum Stage { case verifyCurrent, draw }
-
-    /// ETAPP 17: det finns inget att bevisa när gesten på filen ritades på ett rutnät som inte finns
-    /// längre, eller när ingen gest är inspelad alls. Att kräva den gamla gesten då vore att kräva något
-    /// ingen kan ge.
-    private var startStage: Stage { lock.isEnrolled ? .verifyCurrent : .draw }
+    /// ETAPP 18: samma tvastegsflode som onboarding kor, och av samma skal: steg 2 maste bli ritat pa en
+    /// tom yta. ETAPP 17: det finns inget att bevisa nar gesten pa filen ritades pa ett rutnat som inte
+    /// finns langre, eller nar ingen gest ar inspelad alls, sa da hoppas beviset over.
+    @State private var flow = GestureEnrollmentFlow(requiresCurrent: true)
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
-                Text(stage == .verifyCurrent ? "Rita din nuvarande upplåsningsgest" : "Rita den nya gesten två gånger")
+                Text(flow.title)
                     .font(.headline).multilineTextAlignment(.center)
                 GesturePad(style: .visible,
                            judge: { (drawn: UnlockGesture?) -> GesturePad.Verdict? in
                                drawn == nil ? GesturePad.Verdict.refused : GesturePad.Verdict.accepted
                            }) { handle($0) }
+                    .id(flow.padGeneration)
                     .aspectRatio(1, contentMode: .fit)
                     .background(Color.black.opacity(0.9))
                     .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 Text(hint).font(.footnote).foregroundStyle(.orange).frame(height: 18)
+                if flow.canRestart {
+                    Button("Börja om") { flow.restart(); hint = "" }
+                        .buttonStyle(.bordered).tint(.gray)
+                }
                 Spacer()
             }
             .padding(20)
             .navigationTitle(kind.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Avbryt") { dismiss() } } }
-            .onAppear { stage = startStage }
+            .onAppear { flow = GestureEnrollmentFlow(requiresCurrent: lock.isEnrolled) }
         }
     }
 
     private func handle(_ drawn: UnlockGesture?) {
-        guard let drawn else { hint = "För kort bana."; return }
-        if stage == .verifyCurrent {
-            guard lock.verifiesUnlockGesture(drawn) else { hint = "Fel gest."; return }
-            stage = .draw
+        switch flow.record(drawn, currentMatches: { lock.verifiesUnlockGesture($0) }) {
+        case .tooShort:
+            hint = "För kort bana."
+        case .wrongCurrent:
+            hint = "Fel gest."
+        case .provenCurrent, .advanced:
             hint = ""
-            return
+        case .mismatch:
+            hint = "Banorna var inte lika. Börja om."
+        case .confirmed(let gesture):
+            switch kind {
+            case .unlock:
+                guard lock.replaceUnlockGesture(gesture) else {
+                    hint = "Den nya gesten är samma som nödgesten."
+                    return
+                }
+            case .duress:
+                guard lock.replaceDuressGesture(gesture) else {
+                    hint = "Nödgesten måste skilja sig från upplåsningsgesten."
+                    return
+                }
+            }
+            hint = ""
+            onSaved()
+            dismiss()
         }
-        guard let first = firstDraw else { firstDraw = drawn; hint = ""; return }
-        guard first == drawn else { firstDraw = nil; hint = "Banorna var inte lika. Börja om."; return }
-        firstDraw = nil
-        switch kind {
-        case .unlock:
-            guard lock.replaceUnlockGesture(drawn) else { hint = "Den nya gesten är samma som nödgesten."; return }
-        case .duress:
-            guard lock.replaceDuressGesture(drawn) else { hint = "Nödgesten måste skilja sig från upplåsningsgesten."; return }
-        }
-        onSaved()
-        dismiss()
     }
 }

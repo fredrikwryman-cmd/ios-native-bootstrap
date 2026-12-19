@@ -791,6 +791,108 @@ struct StealthLockTests {
         precondition(SystemNotice(rawValue: "whatever") == nil, "FAIL: vokabularen ska vara sluten")
         precondition(SystemNotice.allCases.count == 2, "FAIL: tva notiser: skarmdump och skriver")
 
+
+        // =============== ETAPP 18: tvastegsinspelningen slapper ritytan ===============
+
+        // Det har ar buggen i ett prov. Steg 1 tog emot ett monster, den grona vagen spelades, och sedan
+        // tog ritytan inte emot en enda beroring till: `frozen` sattes och ingenting nollstallde den.
+        // Flodet bar nu ett generationsnummer som andras varje gang ytan maste vara tom, och skarmarna
+        // ger det till ritytan som dess identitet. Andras det, byggs en ny pad: inga klamda punkter,
+        // inget omdome, ingen frysning.
+        var flow = GestureEnrollmentFlow(requiresCurrent: false)
+        precondition(flow.stage == .first, "FAIL: utan en gest pa filen borjar inspelningen pa steg 1")
+        precondition(flow.title == "Rita ditt mönster", "FAIL: steg 1 ska be om ett monster, fick \(flow.title)")
+        precondition(!flow.canRestart, "FAIL: i steg 1 finns inget att borja om fran")
+        let generationAtStart = flow.padGeneration
+
+        // Ett for kort monster flyttar ingenting, och far darfor inte heller tomma rutan: den som ritade
+        // tre punkter ska se sina tre punkter rullas bort, inte se dem bytas mot en tom ruta.
+        precondition(flow.record(nil) == .tooShort, "FAIL: for kort bana ska sagas vara for kort")
+        precondition(flow.stage == .first, "FAIL: for kort bana flyttar inte steget")
+        precondition(flow.padGeneration == generationAtStart, "FAIL: for kort bana ska inte bygga om ritytan")
+
+        // Steg 1 taget: steget flyttas OCH ytan tomms. Bada delarna, annars star det gamla monstret kvar
+        // under den nya rubriken.
+        let pattern = topRow()
+        precondition(flow.record(pattern) == .advanced, "FAIL: ett giltigt monster ska ta steg 1")
+        precondition(flow.stage == .confirm, "FAIL: efter steg 1 ska steg 2 vara oppet")
+        precondition(flow.padGeneration == generationAtStart + 1,
+                     "FAIL: ritytan maste byggas om mellan steg 1 och steg 2, annars tar den inga beroringar")
+        precondition(flow.title == "Rita samma mönster en gång till för att bekräfta",
+                     "FAIL: rubriken ska saga vad steg 2 ar, fick \(flow.title)")
+        precondition(flow.canRestart, "FAIL: i steg 2 ska det ga att borja om")
+        precondition(flow.firstDraw == pattern, "FAIL: det forsta draget ska ligga kvar att jamfora mot")
+
+        // Och steg 2 tas emot. Det ar hela poangen med etappen: ett andra drag gar igenom.
+        let confirmGeneration = flow.padGeneration
+        guard case .confirmed(let stored) = flow.record(topRow()) else {
+            preconditionFailure("FAIL: ett andra likadant drag ska bekraftas, inte avvisas")
+        }
+        precondition(stored == pattern, "FAIL: den bekraftade gesten ska vara den som ritades")
+        precondition(flow.padGeneration == confirmGeneration + 1, "FAIL: ytan tomms aven efter bekraftelsen")
+        precondition(flow.firstDraw == nil, "FAIL: inget drag far ligga kvar efter en bekraftelse")
+        precondition(flow.stage == .first, "FAIL: efter en bekraftelse star flodet redo for nasta inspelning")
+
+        // Tva olika banor: tillbaka till steg 1, med tom ruta. Att lamna det forsta draget kvar har vore
+        // att lata ett halvt misslyckande bestamma vad som sparas.
+        var mismatching = GestureEnrollmentFlow(requiresCurrent: false)
+        precondition(mismatching.record(topRow()) == .advanced, "FAIL: forsta draget tas emot")
+        let beforeMismatch = mismatching.padGeneration
+        precondition(mismatching.record(leftColumn()) == .mismatch, "FAIL: tva olika banor ska sagas vara olika")
+        precondition(mismatching.stage == .first, "FAIL: en krock tar flodet tillbaka till steg 1")
+        precondition(mismatching.firstDraw == nil, "FAIL: en krock far inte lamna kvar ett halvt drag")
+        precondition(mismatching.padGeneration == beforeMismatch + 1, "FAIL: ytan tomms aven efter en krock")
+
+        // Borja om: samma sak, pa anvandarens begaran.
+        var restarting = GestureEnrollmentFlow(requiresCurrent: false)
+        precondition(restarting.record(topRow()) == .advanced, "FAIL: forsta draget tas emot")
+        let beforeRestart = restarting.padGeneration
+        restarting.restart()
+        precondition(restarting.stage == .first && restarting.firstDraw == nil,
+                     "FAIL: Borja om ska lamna flodet pa steg 1 utan kvarvarande drag")
+        precondition(restarting.padGeneration == beforeRestart + 1, "FAIL: Borja om ska tomma rutan")
+
+        // Sakerhetscentret: byte av gest borjar med att bevisa den nuvarande, och fel gest flyttar
+        // ingenting. Ratt gest oppnar steg 1 och tomms, sa det forsta nya draget inte ritas ovanpa
+        // beviset.
+        var changing = GestureEnrollmentFlow(requiresCurrent: true)
+        precondition(changing.stage == .verifyCurrent, "FAIL: med en gest pa filen ska den bevisas forst")
+        precondition(changing.title == "Rita din nuvarande upplåsningsgest", "FAIL: bevisets rubrik")
+        precondition(!changing.canRestart, "FAIL: under beviset finns inget att borja om fran")
+        let beforeProof = changing.padGeneration
+        precondition(changing.record(leftColumn(), currentMatches: { $0 == topRow() }) == .wrongCurrent,
+                     "FAIL: fel gest ska sagas vara fel")
+        precondition(changing.stage == .verifyCurrent, "FAIL: fel gest flyttar inte steget")
+        precondition(changing.padGeneration == beforeProof, "FAIL: fel gest ska inte bygga om ritytan")
+        precondition(changing.record(topRow(), currentMatches: { $0 == topRow() }) == .provenCurrent,
+                     "FAIL: ratt gest ska slappa fram inspelningen")
+        precondition(changing.stage == .first, "FAIL: efter beviset ritas den nya gesten")
+        precondition(changing.padGeneration == beforeProof + 1, "FAIL: ytan tomms efter beviset")
+
+        // Hela vagen igenom i sakerhetscentret, med generationsnumret som bevis pa att varje steg fick en
+        // tom ruta att rita pa.
+        var full = GestureEnrollmentFlow(requiresCurrent: true)
+        var generations: [Int] = [full.padGeneration]
+        _ = full.record(topRow(), currentMatches: { $0 == topRow() })
+        generations.append(full.padGeneration)
+        _ = full.record(leftColumn())
+        generations.append(full.padGeneration)
+        guard case .confirmed = full.record(leftColumn()) else {
+            preconditionFailure("FAIL: bevis, drag och bekraftelse ska ga hela vagen igenom")
+        }
+        generations.append(full.padGeneration)
+        for step in 1..<generations.count {
+            precondition(generations[step] == generations[step - 1] + 1,
+                         "FAIL: varje steg ska fa en tom ruta, fick \(generations)")
+        }
+
+        // Bekraftelsen star kvar en halv sekund och slapper sedan. Blir den noll ser anvandaren aldrig att
+        // draget togs emot; blir den lang tror anvandaren att rutan hangt sig, vilket var precis buggen.
+        precondition(GesturePadPhysics.acceptedHoldDuration == 0.50,
+                     "FAIL: bekraftelsen ska sta kvar en halv sekund")
+        precondition(GesturePadPhysics.acceptedHoldDuration > GesturePadPhysics.popDelay(forPoint: 4),
+                     "FAIL: alla punkter ska hinna poppa innan rutan tomms")
+
         print("PASS: gesture grid and stretched secrets, lock that survives a relaunch, silent duress burn, "
             + "lock and unlock handler order, burn-after-reading policy and clock, "
             + "five-second hold with cancel window, profile defaults and wipe, drop code and sealed drops, "
@@ -799,6 +901,7 @@ struct StealthLockTests {
             + "a BURN digit that never shows zero before the burn, the dev unlock switch, "
             + "a 3x3 grid that refuses the old cells and never leaves the app sealed behind a stale gesture, "
             + "snap radius, taper, rollback order and the success sequence, "
-            + "and a camera lens whose erf offset keeps every tile clear of its neighbours")
+            + "and a camera lens whose erf offset keeps every tile clear of its neighbours, "
+              + "and a two-step recording that clears the drawing surface between the draws so the second one is taken")
     }
 }

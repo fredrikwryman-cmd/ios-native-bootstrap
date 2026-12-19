@@ -42,6 +42,11 @@ enum GesturePadPhysics {
     // Acceptance
     static let lightWaveDuration: TimeInterval = 0.70
     static let popStagger: TimeInterval = 0.06
+    /// ETAPP 18: hur lange den grona bekraftelsen star kvar innan ritytan tomms och slapps fri igen.
+    /// Inspelningen ar tva drag, och det andra kan inte ritas pa en yta som fortfarande visar det
+    /// forsta. Den vita ljusvagen ar 0,70 s och hinner darfor inte hela vagen fram har: bekraftelsen ar
+    /// ett kvitto, inte en forestallning, och en halv sekund ar vad direktivet ger den.
+    static let acceptedHoldDuration: TimeInterval = 0.50
 
     /// Where a cell sits in the unit square. The centre of its own square, so a finger drawn straight
     /// through the middle row passes through the middle of each point.

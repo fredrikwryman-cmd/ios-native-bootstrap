@@ -80,22 +80,30 @@ body[data-theme="dark"] .phone{background:linear-gradient(140deg,#5B5955 0%,#2E2
 .status-r{display:flex;gap:6px;align-items:center}
 .status-r svg{height:12px}
 
-.header{flex:none;display:flex;align-items:center;gap:8px;padding:2px 10px 10px;background:var(--bar);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-bottom:.5px solid var(--line);box-shadow:0 6px 14px -10px var(--bar-shadow);position:relative;z-index:5;transition:background .5s}
-.icon-btn{width:40px;height:40px;display:grid;place-items:center;border-radius:20px;color:var(--emerald);transition:transform .25s var(--spring),background .2s}
-.icon-btn:active{transform:scale(.88);background:var(--chip)}
-.icon-btn svg{width:24px;height:24px}
-.back{display:flex;align-items:center;color:var(--emerald);font-size:17px;height:40px;padding-right:4px;border-radius:12px;transition:transform .25s var(--spring)}
-.back:active{transform:scale(.94)}
-.back svg{width:26px;height:26px;margin-right:-2px}
-.back-count{background:var(--emerald);color:#fff;font-size:13px;font-weight:600;min-width:22px;height:22px;border-radius:11px;display:grid;place-items:center;padding:0 6px}
-.contact{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0;border-radius:14px;padding:2px 0;transition:transform .25s var(--spring)}
+/* ETAPP 18: headern ar en rad med tva grupper och ingenting daremellan. Hojden ar satt, inte
+   framraknad ur det hogsta barnet, sa raden star stilla aven nar ett barn byts ut. Fyra runda element
+   (tillbaka, avatar, video, BURN) delar exakt samma yttermatt, och de tre atgardsknapparna delar
+   ikonstorlek och streckbredd, sa att de vager lika tungt utan att se likadana ut. */
+.header{flex:none;height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;background:var(--bar);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-bottom:.5px solid var(--line);box-shadow:0 6px 14px -10px var(--bar-shadow);position:relative;z-index:5;transition:background .5s}
+.hd-left,.hd-right{display:flex;align-items:center;gap:10px;min-width:0}
+.hd-left{flex:1}
+/* Ett matt for alla fyra. Andras det har andras de tillsammans. */
+.icon-btn,.back,.avatar{width:36px;height:36px;flex-shrink:0;display:grid;place-items:center}
+.icon-btn,.back{border-radius:18px;color:var(--emerald);background:var(--chip);transition:transform .25s var(--spring),background .2s}
+.icon-btn:active,.back:active{transform:scale(.88);background:var(--line)}
+/* En ikonstorlek och en streckbredd for de tre atgardsknapparna. */
+.icon-btn svg,.back svg{width:18px;height:18px;stroke-width:2}
+.back{position:relative}
+/* Antalet olasta ligger kvar som en bricka OVANPA knappen, sa knappens yttermatt forblir 36 x 36. */
+.back-count{position:absolute;top:-3px;right:-3px;background:var(--emerald);color:#fff;font-size:10px;font-weight:700;min-width:16px;height:16px;border-radius:8px;display:grid;place-items:center;padding:0 4px;box-shadow:0 0 0 2px var(--bar);pointer-events:none}
+.contact{display:flex;align-items:center;gap:10px;min-width:0;border-radius:14px;padding:0;background:none;transition:transform .25s var(--spring)}
 .contact:active{transform:scale(.97)}
 /* ETAPP 17: samma mjuka squircle som appens AvatarView ritar. 30 % av sidan, samma andel som
    AvatarGeometry.cornerRatio, så chatt-headerns avatar och profilsidans är samma form. */
-.avatar{width:42px;height:42px;border-radius:30%;display:grid;place-items:center;font-weight:650;font-size:17px;color:#fff;background:linear-gradient(160deg,#3A4A44,#1F2A26);position:relative}
-.avatar::after{content:"";position:absolute;right:0;bottom:0;width:12px;height:12px;border-radius:50%;background:var(--emerald-2);border:2px solid var(--bg)}
-.c-name{font-size:12px;font-weight:600;display:flex;align-items:center;gap:2px}
-.c-name svg{width:10px;height:10px;color:var(--mut)}
+.avatar{border-radius:30%;font-weight:650;font-size:15px;color:#fff;background:linear-gradient(160deg,#3A4A44,#1F2A26);position:relative}
+.avatar::after{content:"";position:absolute;right:-1px;bottom:-1px;width:11px;height:11px;border-radius:50%;background:var(--emerald-2);border:2px solid var(--bar)}
+.c-name{font-size:15px;font-weight:600;display:flex;align-items:center;gap:3px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-name svg{width:10px;height:10px;color:var(--mut);flex-shrink:0}
 .e2ee{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:600;color:var(--emerald);background:rgba(15,163,110,.12);padding:2px 8px 2px 6px;border-radius:9px;letter-spacing:.01em}
 .e2ee svg{width:11px;height:11px}
 
@@ -472,7 +480,10 @@ body>.toolbar,.hint,.stage::before{display:none!important}
 .header .back svg{width:23px!important;height:23px!important}
 .header .avatar{width:36px!important;height:36px!important;font-size:15px!important}
 .header .contact{gap:2px!important}
-.burn{color:#E5484D!important}
+/* ETAPP 18: samma matt och samma ikonstorlek som de andra tva, men sin egen farg: BURN ska ga att
+   hitta utan att lasa, och ska inte ga att forvaxla med en vanlig knapp. */
+.burn{color:#E5484D!important;background:rgba(229,72,77,.12)!important}
+.burn:active{background:rgba(229,72,77,.24)!important}
 .burn.arming{background:rgba(229,72,77,.18)!important;transform:scale(.9)}
 
 /* Del A punkt 3: the composer sits on the bottom edge, with only the home-indicator inset below it,
@@ -529,13 +540,17 @@ body>.toolbar,.hint,.stage::before{display:none!important}
               </div>
 
               <header class="header">
-                <button class="back" id="backBtn" aria-label="Tillbaka till chattar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg><span class="back-count">3</span></button>
-                <button class="contact" id="contactBtn" aria-label="Öppna identitet och kontakter">
-                  <span class="avatar" id="contactAvatar" aria-hidden="true">A</span>
-                  <span class="c-name"><span id="contactName">Alex</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></span>
-                </button>
-                <button class="icon-btn" id="callBtn" aria-label="Krypterat samtal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.5l6-3.5v10l-6-3.5"/></svg></button>
-                <button class="icon-btn burn" id="burnBtn" aria-label="BURN. Tryck kort för att låsa appen. Håll inne fem sekunder för att radera allt."><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2s1.2 3.1-.7 5.3c-1.6 1.9-3.6 2.8-3.6 5.7a4.3 4.3 0 0 0 8.6 0c0-1.2-.4-2-.4-2s1.6.6 2.3 2.4A6.6 6.6 0 0 1 12 22a6.7 6.7 0 0 1-6.7-6.7C5.3 9.9 12 8.6 12 2z"/></svg></button>
+                <div class="hd-left">
+                  <button class="back" id="backBtn" aria-label="Tillbaka till chattar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg><span class="back-count">3</span></button>
+                  <button class="contact" id="contactBtn" aria-label="Öppna identitet och kontakter">
+                    <span class="avatar" id="contactAvatar" aria-hidden="true">A</span>
+                    <span class="c-name"><span id="contactName">Alex</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></span>
+                  </button>
+                </div>
+                <div class="hd-right">
+                  <button class="icon-btn" id="callBtn" aria-label="Krypterat samtal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="3"/><path d="M15.5 10.5l6-3.5v10l-6-3.5"/></svg></button>
+                  <button class="icon-btn burn" id="burnBtn" aria-label="BURN. Tryck kort för att låsa appen. Håll inne fem sekunder för att radera allt."><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2s1.2 3.1-.7 5.3c-1.6 1.9-3.6 2.8-3.6 5.7a4.3 4.3 0 0 0 8.6 0c0-1.2-.4-2-.4-2s1.6.6 2.3 2.4A6.6 6.6 0 0 1 12 22a6.7 6.7 0 0 1-6.7-6.7C5.3 9.9 12 8.6 12 2z"/></svg></button>
+                </div>
               </header>
 
               <div class="chat" id="chat" aria-live="polite"></div>

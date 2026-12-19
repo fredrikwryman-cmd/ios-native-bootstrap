@@ -398,15 +398,30 @@ final class StudioBridge: ObservableObject {
     /// Nothing is sent when the identity has rotated under us mid-flight, for the same reason a real
     /// message is not: the envelope would be signed by a key the peer no longer expects.
     func sendCoverPacket() {
-        guard let peer = ContactStore.shared.activeContact, let outbox = peer.outboxQueueId else { return }
+        // ETAPP 18: utan parning gar attrappen till en egen decoy-ko i stallet for ingenstans. Kuvertet
+        // ar detsamma, hinken ar densamma och kon ser likadan ut for relayet; skillnaden ar att ingen
+        // lyssnar pa den och att mottagarnyckeln ar ett kastnyckelpar som bara finns i minnet.
+        let queue: String
+        let dhPub: String
+        let sigPub: String
+        if let peer = ContactStore.shared.activeContact, let outbox = peer.outboxQueueId {
+            queue = outbox
+            dhPub = peer.dhPubBase64
+            sigPub = peer.sigPubBase64
+        } else {
+            let decoy = CoverDecoy.shared
+            queue = decoy.queueId
+            dhPub = decoy.dhPubBase64
+            sigPub = decoy.sigPubBase64
+        }
         let startFingerprint = IdentityManager.shared.ownFingerprint
         Task {
             guard IdentityManager.shared.ownFingerprint == startFingerprint else { return }
             do {
-                let env = try CryptoEnvelopeEngine.sealCover(toQueue: outbox,
-                                                             recipientDHPubBase64: peer.dhPubBase64,
-                                                             recipientSigPubBase64: peer.sigPubBase64)
-                try await RelayClient.shared.send(env, toQueue: outbox)
+                let env = try CryptoEnvelopeEngine.sealCover(toQueue: queue,
+                                                             recipientDHPubBase64: dhPub,
+                                                             recipientSigPubBase64: sigPub)
+                try await RelayClient.shared.send(env, toQueue: queue)
             } catch {
                 // A dummy that did not get through is not worth telling the user about: there is nothing
                 // of theirs in it and nothing for them to do.
@@ -414,9 +429,9 @@ final class StudioBridge: ObservableObject {
         }
     }
 
-    /// Whether there is a pairing to send noise to at all.
+    /// ETAPP 18: bara var bruset tar vagen. Det avgor inte langre OM det gar ut.
     func refreshCoverDestination() {
-        CoverTrafficController.shared.setHasDestination(ContactStore.shared.activeContact?.outboxQueueId != nil)
+        CoverTrafficController.shared.setPairedDestination(ContactStore.shared.activeContact?.outboxQueueId != nil)
     }
 
     // ETAPP 10: one batch request drains every queue this device listens on, in random order, so the
@@ -784,7 +799,7 @@ struct StudioRoot: View {
             // Everything a burn destroys includes the pairing the noise was going to, so the counter and
             // the schedule go with it.
             CoverTrafficController.shared.reset()
-            CoverTrafficController.shared.setHasDestination(false)
+            CoverTrafficController.shared.setPairedDestination(false)
             bridge.wipeChatDOM()
             bridge.purgeAllAudio()
             dropInbox.purge()

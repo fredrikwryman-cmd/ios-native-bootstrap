@@ -18,4 +18,11 @@
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 <key>NSAppTransportSecurity</key><dict><key>NSExceptionDomains</key><dict><key>imckedpxfo2ydt3yxghnb5xqn6obrugzw7y5i6kwk63szh5v6nafq2ad.onion</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/><key>NSIncludesSubdomains</key><false/></dict></dict></dict>
-<key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>
+<!-- ETAPP 18, exportdeklaration. Appen anvander icke-undantagen kryptering: Curve25519, ChaCha20-Poly1305
+     och en egen dubbelratchet for meddelanden, plus Tor. Det ar mer an det undantag Apple ger for enbart
+     standardiserad HTTPS/TLS, och darfor star nyckeln pa true. ITSEncryptionExportComplianceCode ar MED
+     FLIT utelamnad: den koden finns bara efter ett CCATS- eller ERN-beslut, och ett pahittat varde far
+     uppladdningen att falla eller granskningen att backa. Sjalvdeklarationen gors i App Store Connect
+     (App Information -> Export Compliance) tills ett beslut finns att skriva in har. Se README,
+     avsnittet Export compliance. -->
+<key>ITSAppUsesNonExemptEncryption</key><true/></dict></plist>
