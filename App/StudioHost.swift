@@ -425,7 +425,7 @@ struct ChatsTabView: View {
                         Text("Inga sparade kontakter ännu").font(.headline)
                         Text("Lägg till en kontakt via QR-kod eller inbjudningslänk för att starta en krypterad chatt.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 32)
                         Button { bridge.showIdentitySheet = true } label: { Label("Lägg till kontakt", systemImage: "plus") }.buttonStyle(.borderedProminent).tint(.green)
-                        Button { if var c = try? store.importContact(from: DeviceIdentity.shared.inviteCode()) { store.renameContact(id: c.id, to: "Självtest (E2EE)"); c.name = "Självtest (E2EE)"; store.selectedContactID = c.id; bridge.pushIdentityState(); activeChatContact = c; showChat = true } } label: { Label("Skapa självtest-kontakt (E2EE)", systemImage: "person.crop.circle.badge.checkmark") }.buttonStyle(.bordered)
+                        Button { if var c = try? store.importContact(from: IdentityManager.shared.inviteCode()) { store.renameContact(id: c.id, to: "Självtest (E2EE)"); c.name = "Självtest (E2EE)"; store.selectedContactID = c.id; bridge.pushIdentityState(); activeChatContact = c; showChat = true } } label: { Label("Skapa självtest-kontakt (E2EE)", systemImage: "person.crop.circle.badge.checkmark") }.buttonStyle(.bordered)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
