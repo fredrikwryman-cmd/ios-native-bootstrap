@@ -6,3 +6,7 @@ build/
 *.ipa
 *.xcarchive
 xcuserdata/
+# ETAPP 12b: Tor-binären hämtas och verifieras vid bygget, den checkas aldrig in (134 MB zippat).
+Vendor/
+Packages/TorBinary/tor.xcframework/
+Packages/TorBinary/.tor-xcframework-sha256

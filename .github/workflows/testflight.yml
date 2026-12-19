@@ -15,7 +15,7 @@ jobs:
   distribute:
     if: inputs.budget_checked == 'APPROVED' && github.ref == 'refs/heads/main'
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       BUNDLE_ID: ${{ vars.BOOTSTRAP_BUNDLE_ID }}
       TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
@@ -32,5 +32,15 @@ jobs:
         env:
           DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
         run: bash scripts/test-native-notes-api.sh
+      - name: Cache verified Tor xcframework
+        id: tor-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            Packages/TorBinary/tor.xcframework
+            Packages/TorBinary/.tor-xcframework-sha256
+          key: tor-xcframework-30626596379e8873f7867c90d5c598398c92161eabff6c273f8dc62f7a5ea832
+      - name: Download and verify Tor xcframework
+        run: bash scripts/fetch-tor-xcframework.sh
       - name: Build, sign and upload
         run: bash scripts/distribute.sh
