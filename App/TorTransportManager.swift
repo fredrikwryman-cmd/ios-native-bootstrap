@@ -44,19 +44,6 @@ enum TorConnectionState: Equatable {
     var isConnected: Bool { if case .connected = self { return true }; return false }
 }
 
-/// Reads Tor's bootstrap percentage out of a control-port answer of the form
-/// "NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=...". Kept outside the engine's conditional
-/// compilation so it can be tested without the Tor package present.
-enum TorBootstrapPhase {
-    static func progress(_ line: String?) -> Int? {
-        guard let line else { return nil }
-        for field in line.split(separator: " ") where field.hasPrefix("PROGRESS=") {
-            return Int(field.dropFirst("PROGRESS=".count))
-        }
-        return nil
-    }
-}
-
 /// The circuit provider. One implementation wraps a real Tor client; the tests use a fake one.
 ///
 /// An implementation must: report every state change through `onStateChange`, including bootstrap
@@ -270,6 +257,7 @@ final class EmbeddedTorEngine: TorEngine {
     private var controller: TorController?
     private var configuration: TorConfiguration?
     private var statusToken: Any?
+    private var circuitToken: Any?
     private var waiter: DispatchWorkItem?
     private var askedForPort = false
 
@@ -373,21 +361,18 @@ final class EmbeddedTorEngine: TorEngine {
     }
 
     private func observeBootstrap(_ controller: TorController) {
+        // Procenten först. Observatören nedan är den som slår på STATUS_CLIENT-strömmen.
         statusToken = controller.addObserver(forStatusEvents: { [weak self] _, _, action, arguments in
             guard action == "BOOTSTRAP", let raw = arguments?["PROGRESS"], let progress = Int(raw) else { return false }
             self?.queue.async { self?.handle(progress: progress, controller: controller) }
             return false
         })
-        controller.listenForEvents(["STATUS_CLIENT"]) { _, _ in }
-        refreshPhase(controller)
-    }
-
-    /// Tor kan redan ha passerat de händelser vi just prenumererade på. Det gäller varje återupptagning.
-    private func refreshPhase(_ controller: TorController) {
-        controller.getInfo(forKeys: ["status/bootstrap-phase"]) { [weak self] values in
-            guard let progress = TorBootstrapPhase.progress(values.first) else { return }
-            self?.queue.async { self?.handle(progress: progress, controller: controller) }
-        }
+        // Den här registrerar prenumerationen och frågar dessutom direkt om en krets redan finns.
+        // Det är vad som fångar en återupptagning, där tor aldrig spelar upp bootstrap-händelserna igen.
+        circuitToken = controller.addObserver(forCircuitEstablished: { [weak self] established in
+            guard established else { return }
+            self?.queue.async { self?.handle(progress: 100, controller: controller) }
+        })
     }
 
     private func handle(progress: Int, controller: TorController) {
@@ -435,7 +420,7 @@ final class EmbeddedTorEngine: TorEngine {
         // kommandona nedan hinner fram.
         report(.disconnected)
         guard let controller, controller.isConnected else { return }
-        controller.setConf(forKey: "DisableNetwork", withValue: "1") { _, _ in }
+        controller.setConfs(Self.disableNetwork(true)) { _, _ in }
         controller.resetConnection { _ in }
     }
 
@@ -446,17 +431,23 @@ final class EmbeddedTorEngine: TorEngine {
         }
         askedForPort = false
         report(.bootstrapping(progress: 0))
-        controller.setConf(forKey: "DisableNetwork", withValue: "0") { [weak self] success, _ in
+        controller.setConfs(Self.disableNetwork(false)) { [weak self] success, _ in
             guard let self else { return }
             self.queue.async {
                 guard success else {
                     self.report(.error("Tor kunde inte kopplas tillbaka till nätverket."))
                     return
                 }
+                // Kretsobservatören från första starten lever kvar och fångar CIRCUIT_ESTABLISHED.
                 controller.resetConnection { _ in }
-                self.refreshPhase(controller)
             }
         }
+
+    }
+
+    /// SETCONF DisableNetwork. setConfs tar nyckel och värde som separata fält i en ordbok.
+    private static func disableNetwork(_ disabled: Bool) -> [[AnyHashable: Any]] {
+        [["key": "DisableNetwork", "value": disabled ? "1" : "0"]]
     }
 
     // MARK: helpers

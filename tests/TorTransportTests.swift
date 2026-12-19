@@ -219,16 +219,9 @@ struct TorTransportTests {
         precondition(!pinnedTor.state.isConnected, "FAIL: a burned circuit is not connected")
         await expectBlocked("send straight after burning a pinned engine", "Väntar på Tor-krets... 10 %") { try await pinnedClient.send(envelope, toQueue: queue.queueId) }
 
-        // ---------- bootstrap-phase parsing ----------
-
-        precondition(TorBootstrapPhase.progress("NOTICE BOOTSTRAP PROGRESS=100 TAG=done SUMMARY=\"Done\"") == 100, "FAIL: parse a finished phase")
-        precondition(TorBootstrapPhase.progress("NOTICE BOOTSTRAP PROGRESS=5 TAG=conn SUMMARY=\"Connecting\"") == 5, "FAIL: parse an early phase")
-        precondition(TorBootstrapPhase.progress("NOTICE BOOTSTRAP TAG=done") == nil, "FAIL: a phase without progress yields nothing")
-        precondition(TorBootstrapPhase.progress(nil) == nil, "FAIL: no phase yields nothing")
-
         tor.stop()
         brokenTor.stop()
         pinnedTor.stop()
-        print("PASS: fail-closed relay transport, SOCKS5-only session, ephemeral Tor state, teardown on background and identity burn, pinned-directory engine, bootstrap-phase parsing")
+        print("PASS: fail-closed relay transport, SOCKS5-only session, ephemeral Tor state, teardown on background and identity burn, pinned-directory engine")
     }
 }
