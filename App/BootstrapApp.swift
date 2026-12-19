@@ -169,7 +169,7 @@ struct NotesTabView: View {
                         Text("Giltig till \(ready.expiresAt.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)
                         HStack(spacing: 12) {
                             Button { UIPasteboard.general.string = ready.readURL.absoluteString; statusMessage = "Engångslänk kopierad till urklipp." } label: { Label("Kopiera länk", systemImage: "doc.on.doc").frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-                            ShareLink(item: ready.readURL( { Label("Dela", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(.green)
+                                ShareLink(item: ready.readURL) { Label("Dela", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(.green)
                         }
                         Button("Återkalla anteckning", role: .destructive) { revokeReady(ready) }.disabled(revoking)
                         Button("Ny anteckning") { resetForm() }.disabled(revoking)
