@@ -121,7 +121,7 @@ struct StealthLockTests {
         precondition(!afterRelaunch.verifiesUnlockGesture(wrong), "FAIL: a wrong gesture must not verify")
         precondition(!afterRelaunch.isLocked, "FAIL: verifying must never change the lock state")
 
-        let newUnlock = UnlockGesture(cells: [12, 13, 14, 15])!
+        let newUnlock = UnlockGesture(cells: [6, 7, 8, 5])!
         precondition(!afterRelaunch.replaceUnlockGesture(leftColumn()),
                      "FAIL: the new unlock gesture must not be allowed to equal the duress gesture")
         precondition(afterRelaunch.replaceUnlockGesture(newUnlock), "FAIL: replacing the unlock gesture must succeed")
@@ -129,7 +129,7 @@ struct StealthLockTests {
         precondition(!afterRelaunch.verifiesUnlockGesture(topRow()), "FAIL: the old gesture must stop working")
         precondition(!afterRelaunch.replaceDuressGesture(newUnlock),
                      "FAIL: the duress gesture must not be allowed to equal the unlock gesture")
-        let newDuress = UnlockGesture(cells: [15, 11, 7, 3])!
+        let newDuress = UnlockGesture(cells: [8, 5, 2, 1])!
         precondition(afterRelaunch.replaceDuressGesture(newDuress), "FAIL: replacing the duress gesture must succeed")
         precondition(afterRelaunch.verifiesUnlockGesture(newUnlock), "FAIL: replacing one gesture must keep the other")
 
@@ -195,7 +195,7 @@ struct StealthLockTests {
                      "FAIL: the DOM must be wiped first, before anything slower: \(trail)")
 
         // A rejected gesture must not reload anything.
-        precondition(cycleLock.attempt(UnlockGesture(cells: [1, 2, 3, 0])!) == .rejected, "FAIL: wrong gesture")
+        precondition(cycleLock.attempt(UnlockGesture(cells: [1, 2, 5, 4])!) == .rejected, "FAIL: wrong gesture")
         precondition(trail == ["wipeDOM", "purgeAudio"], "FAIL: a rejected gesture must reload nothing")
 
         precondition(cycleLock.attempt(topRow()) == .opened, "FAIL: the real gesture opens")
