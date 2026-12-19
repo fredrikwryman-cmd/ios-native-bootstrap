@@ -4,7 +4,7 @@ import CryptoKit
 /// Local trust boundary. HMAC authenticates exact PCM, session, profile and monotonic sequence.
 /// This is not a sandbox against malicious code executing inside the app process.
 final class AudioEgressGate {
-    enum Profile: String { case dimma }
+    enum Profile: String, CaseIterable { case vind, radio, skugga, dimma, ren }
     struct Session: Equatable { fileprivate let id: UUID }
     struct Frame {
         let samples: [Float]
@@ -64,6 +64,7 @@ final class AudioEgressGate {
         clearLocked()
     }
     private func clearLocked() {
+        for i in queue.indices { for j in queue[i].samples.indices { queue[i].samples[j] = 0 } }
         queue.removeAll(keepingCapacity: false)
         active = nil; profile = nil; key = nil; lastSequence = 0
     }
@@ -80,7 +81,7 @@ final class AudioEgressGate {
     func accept(_ signed: SignedFrame, session: Session) -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard active == session, signed.sessionID == session.id,
-              profile == .dimma, signed.profile == .dimma,
+              let expectedProfile = profile, signed.profile == expectedProfile,
               let key = key, signed.sequence == lastSequence + 1,
               signed.sampleRate.isFinite,
               (8_000...192_000).contains(signed.sampleRate),

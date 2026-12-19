@@ -410,13 +410,20 @@ body>.toolbar,.hint,.stage::before{display:none!important}
               <div class="composer" id="composer" data-mode="text">
                 <div class="vs" id="vs" data-s="preview" aria-hidden="true">
                   <div class="vs-top"><span class="vs-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/></svg>Röstskydd</span><span class="vs-time" id="vsTime">0:00</span></div>
-                  <div class="vs-prof">Röstprofil: Dimma · −4 halvtoner · formantskift</div>
-                  <div class="vs-wave" id="vsWave"></div>
-                  <div class="vs-states">
-                    <span data-s="muted"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 3l18 18M9 9v2a3 3 0 0 0 5 2.2M15 9.3V6a3 3 0 0 0-5.7-1.3M19 11a7 7 0 0 1-1.1 3.8M5 11a7 7 0 0 0 10.6 6M12 18v3"/></svg>Tystad</span>
-                    <span data-s="preview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Förhandsvisning</span>
-                    <span data-s="tx"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12.5a7 7 0 0 1 14 0M8.5 12.5a3.5 3.5 0 0 1 7 0"/><circle cx="12" cy="13" r="1" fill="currentColor"/></svg>Sänder</span>
+                  <div class="vs-prof" id="vsProfiles" role="group" aria-label="Röstprofil">
+                    <button type="button" data-profile="vind">Vind</button>
+                    <button type="button" data-profile="radio">Radio</button>
+                    <button type="button" data-profile="skugga">Skugga</button>
+                    <button type="button" data-profile="dimma">Dimma</button>
+                    <button type="button" data-profile="ren">Ren</button>
                   </div>
+                  <div class="vs-wave" id="vsWave"></div>
+                  <div class="vs-review" id="vsReview" hidden>
+                    <button type="button" id="vsListen">▶ Lyssna</button>
+                    <button type="button" id="vsDiscard">✕ Kasta</button>
+                    <button type="button" id="vsSend">↑ Skicka</button>
+                  </div>
+                  <div id="vsReceipt" role="status"></div>
                   <div class="vs-hint" id="vsHint">Håll kvar för att spela in</div>
                 </div>
 
@@ -734,55 +741,75 @@ window.rabbitNativeEvent = function(event) {
 const mic = $('#mic'), vs = $('#vs'), island = $('#island');
 const wave = $('#vsWave'); wave.innerHTML = '<i></i>'.repeat(34);
 const waveBars = $$('i', wave);
-let rec = null, pendingVoiceCommit = false, activeVoiceButton = null;
-const nativeAudio = action => window.webkit?.messageHandlers?.rabbitAudio?.postMessage(action);
-const fmt = ms => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const nativeAudio = payload => window.webkit?.messageHandlers?.rabbitAudio?.postMessage(payload);
+const fmt = ms => { const t = Math.floor(ms / 1000); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2,'0')}`; };
+const profiles = ['vind','radio','skugga','dimma','ren'];
+let selectedProfile = 'dimma';
+try { const saved = localStorage.getItem('rabbitVoiceProfile'); if (profiles.includes(saved)) selectedProfile = saved; } catch {}
+let rec = null, pendingVoiceCommit = false, reviewClip = null, activeVoiceButton = null;
+const review = $('#vsReview'), receiptView = $('#vsReceipt');
+function refreshProfile() {
+  $$('[data-profile]', $('#vsProfiles')).forEach(button => {
+    const active = button.dataset.profile === selectedProfile;
+    button.setAttribute('aria-pressed', String(active));
+    button.style.fontWeight = active ? '800' : '400';
+  });
+}
+refreshProfile();
+$$('[data-profile]', $('#vsProfiles')).forEach(button => button.addEventListener('click', () => {
+  const next = button.dataset.profile;
+  if (!profiles.includes(next) || next === selectedProfile) return;
+  if (rec) { rec.cancelled = true; endRec(); }
+  if (reviewClip) discardReview();
+  selectedProfile = next;
+  try { localStorage.setItem('rabbitVoiceProfile', next); } catch {}
+  refreshProfile();
+}));
 function setVState(state) {
-  if (!rec) return;
-  rec.state = state; vs.dataset.s = state; island.dataset.s = state;
+  vs.dataset.s = state; island.dataset.s = state;
   mic.classList.toggle('muted', state === 'muted');
-  $('#islLabel').textContent = { muted: 'Tystad', preview: 'Förhandsvisar', tx: 'Röstskydd' }[state];
-  $('#vsHint').textContent = { muted: 'Mikrofonen är tystad · släpp för att avbryta', preview: 'Förhandsvisar röstfilter · håll kvar för att spela in', tx: 'Släpp för att spara lokalt · ← dra för att avbryta' }[state];
+  $('#islLabel').textContent = { muted:'Tystad', preview:'Förhandsvisar', tx:'Röstskydd', review:'Granska' }[state] || 'Röstskydd';
+  $('#vsHint').textContent = state === 'review' ? 'Lyssna, kasta eller skicka ditt klipp' :
+    state === 'muted' ? 'Inspelningen avbröts' : 'Håll kvar för att spela in · ← dra för att avbryta';
 }
 function startRec(x) {
-  if (rec || pendingVoiceCommit) return;
+  if (rec || pendingVoiceCommit || reviewClip) return;
   if (!window.webkit?.messageHandlers?.rabbitAudio) return toast('Native ljudkedja saknas', I.info);
-  rec = { x0: x, t0: Date.now(), txStart: 0, state: 'preview', ready: false, cancelled: false };
+  rec = { x0:x, t0:Date.now(), txStart:0, ready:false, cancelled:false };
+  receiptView.textContent = '';
   mic.classList.add('holding'); vs.classList.add('show'); island.classList.add('live');
   setVState('preview');
-  nativeAudio({ action: 'startRecording' });
+  nativeAudio({action:'startRecording', profile:selectedProfile});
   rec.iv = setInterval(() => {
     if (!rec) return;
-    const elapsed = Date.now() - rec.t0;
-    if (rec.ready && rec.state === 'preview' && elapsed > 900) {
+    if (rec.ready && !rec.txStart && Date.now() - rec.t0 > 900) {
       rec.txStart = Date.now(); setVState('tx');
     }
     const duration = rec.txStart ? Date.now() - rec.txStart : 0;
     $('#vsTime').textContent = $('#islTime').textContent = fmt(duration);
-    waveBars.forEach((bar, i) => { bar.style.height = (4 + Math.abs(Math.sin(elapsed / 220 + i / 3)) * 12) + 'px'; });
   }, 90);
 }
 function moveRec(x) {
-  if (!rec) return;
-  if (x - rec.x0 < -50 && !rec.cancelled) {
-    rec.cancelled = true;
-    setVState('muted');
-    nativeAudio({ action: 'cancelRecording' });
+  if (rec && x - rec.x0 < -50 && !rec.cancelled) {
+    rec.cancelled = true; setVState('muted');
+    nativeAudio({action:'cancelRecording'});
   }
 }
 function endRec() {
   if (!rec) return;
   clearInterval(rec.iv);
-  const { state, txStart, ready, cancelled } = rec;
-  const duration = txStart ? Date.now() - txStart : 0;
+  const duration = rec.txStart ? Date.now() - rec.txStart : 0;
+  const valid = rec.ready && !rec.cancelled && duration >= 600;
   rec = null;
-  mic.classList.remove('holding', 'muted'); vs.classList.remove('show'); island.classList.remove('live');
-  if (cancelled || state !== 'tx' || duration < 600 || !ready) {
-    nativeAudio({ action: 'cancelRecording' });
-    return toast('Inspelningen avbröts', I.ban);
+  mic.classList.remove('holding','muted'); island.classList.remove('live');
+  if (!valid) {
+    nativeAudio({action:'cancelRecording'});
+    vs.classList.remove('show');
+    toast('Inspelningen avbröts', I.ban);
+    return;
   }
   pendingVoiceCommit = true;
-  nativeAudio({ action: 'stopAndCommitRecording' });
+  nativeAudio({action:'stopAndCommitRecording'});
 }
 mic.addEventListener('pointerdown', e => { e.preventDefault(); mic.setPointerCapture(e.pointerId); startRec(e.clientX); });
 mic.addEventListener('pointermove', e => moveRec(e.clientX));
@@ -791,43 +818,80 @@ mic.addEventListener('pointercancel', () => { if (rec) { rec.cancelled = true; e
 mic.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); startRec(0); } });
 mic.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') endRec(); });
 mic.addEventListener('contextmenu', e => e.preventDefault());
-
-function addVoice(secs, clipId) {
+function discardReview() {
+  if (!reviewClip) return;
+  const id = reviewClip.id;
+  reviewClip = null; review.hidden = true;
+  nativeAudio({action:'stopVoiceClip'});
+  nativeAudio({action:'discardClip',clipId:id});
+}
+$('#vsDiscard').addEventListener('click', discardReview);
+$('#vsListen').addEventListener('click', () => {
+  if (!reviewClip) return;
+  if (reviewClip.playing) {
+    nativeAudio({action:'stopVoiceClip'});
+    reviewClip.playing = false;
+    $('#vsListen').textContent = '▶ Lyssna';
+  } else {
+    nativeAudio({action:'playVoiceClip',clipId:reviewClip.id});
+    reviewClip.playing = true;
+    $('#vsListen').textContent = '⏸ Stopp';
+  }
+});
+$('#vsSend').addEventListener('click', () => {
+  if (!reviewClip) return;
+  const clip = reviewClip;
+  reviewClip = null; review.hidden = true; vs.classList.remove('show');
+  nativeAudio({action:'stopVoiceClip'});
+  addVoice(clip.duration,clip.id,clip.profile);
+  later(() => alexReply(),400);
+});
+function addVoice(secs,clipId,profile) {
   if (!clipId) return;
-  const bars = Array.from({ length: 28 }, () => `<i style="height:${4 + Math.random() * 18}px"></i>`).join('');
-  const r = row('out', `<div class="voice"><button class="v-play" aria-label="Spela upp röstmeddelande">${I.play}</button><div class="v-body"><div class="v-bars">${bars}</div><div class="v-meta"><span>${I.shield}Röstskydd · Dimma · lokalt</span><span class="v-dur">${fmt(secs * 1000)}</span></div></div></div>`);
-  const btn = $('.v-play', r);
-  btn.addEventListener('click', () => {
+  const bars = Array.from({length:28},()=>`<i style="height:${4+Math.random()*18}px"></i>`).join('');
+  const r = row('out', `<div class="voice"><button class="v-play" aria-label="Spela upp röstmeddelande">${I.play}</button><div class="v-body"><div class="v-bars">${bars}</div><div class="v-meta"><span>${I.shield}Röstskydd · ${profile} · lokalt</span><span class="v-dur">${fmt(secs*1000)}</span></div></div></div>`);
+  const btn = $('.v-play',r);
+  btn.addEventListener('click',()=>{
     if (activeVoiceButton === btn) {
-      nativeAudio({ action: 'stopVoiceClip' });
-      btn.innerHTML = I.play;
-      activeVoiceButton = null;
+      nativeAudio({action:'stopVoiceClip'}); btn.innerHTML = I.play; activeVoiceButton = null;
     } else {
       if (activeVoiceButton) activeVoiceButton.innerHTML = I.play;
-      activeVoiceButton = btn;
-      btn.innerHTML = I.pause;
-      nativeAudio({ action: 'playVoiceClip', clipId });
+      activeVoiceButton = btn; btn.innerHTML = I.pause;
+      nativeAudio({action:'playVoiceClip',clipId});
     }
   });
 }
 window.rabbitNativeAudioEvent = event => {
-  if (event.event === 'audioReady') {
+  if (event.event === 'audioLevel') {
+    const rms = Math.max(0,Math.min(1,Number(event.rms)||0));
+    waveBars.forEach((bar,i) => { bar.style.height = (4 + Math.min(34,rms*230)*(0.65+0.35*Math.sin(i*1.7)**2))+'px'; });
+  } else if (event.event === 'audioReady') {
     if (rec && !rec.cancelled) rec.ready = true;
-    else nativeAudio({ action: 'cancelRecording' });
+    else nativeAudio({action:'cancelRecording'});
   } else if (event.event === 'audioCommitted') {
     pendingVoiceCommit = false;
-    addVoice(event.duration, event.clipId);
-    toast('Röstskyddat klipp sparat lokalt · inte skickat', I.shield);
+    reviewClip = {id:event.clipId,duration:event.duration,profile:selectedProfile,playing:false};
+    review.hidden = false; vs.classList.add('show'); setVState('review');
+    $('#vsListen').textContent = '▶ Lyssna';
+  } else if (event.event === 'audioDiscarded') {
+    receiptView.textContent = 'Ljudbuffert makulerad · 0 bytes kvar i aktiv klippbuffert · Nyckelsession roterad · ID #'+event.receipt;
+    vs.classList.add('show'); setVState('review');
+  } else if (event.event === 'audioCancelled') {
+    if (event.receipt) receiptView.textContent = 'Inspelning avbruten · ID #'+event.receipt;
+  } else if (event.event === 'audioPurged') {
+    reviewClip = null; pendingVoiceCommit = false; review.hidden = true;
+    if (rec) { clearInterval(rec.iv); rec = null; }
+    vs.classList.remove('show');
   } else if (event.event === 'audioError') {
     pendingVoiceCommit = false;
     if (rec) { rec.cancelled = true; endRec(); }
-    if (activeVoiceButton) { activeVoiceButton.innerHTML = I.play; activeVoiceButton = null; }
     toast(event.message || 'Ljudkedjan blockerades', I.ban);
   } else if (event.event === 'audioStopped') {
+    if (reviewClip) reviewClip.playing = false;
+    $('#vsListen').textContent = '▶ Lyssna';
     if (activeVoiceButton) { activeVoiceButton.innerHTML = I.play; activeVoiceButton = null; }
   }
 };
-
 /* ---------- One-Time Note Reader sheet ---------- */
 const sheet = $('#sheet'), body = $('#sheetBody');
 let cur = null, cdIv = null;

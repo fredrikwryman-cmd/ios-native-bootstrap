@@ -51,6 +51,20 @@ struct AudioEgressGateTests {
         precondition(!gate.accept(signer5.sign([Float.nan], sampleRate: 48_000),
                                   session: fifth), "invalid PCM rejected")
         precondition(gate.isBlocked)
+        for selected in AudioEgressGate.Profile.allCases {
+            let (session, signer) = gate.begin(profile: selected)
+            let signed = signer.sign(processed, sampleRate: 48_000)
+            precondition(gate.accept(signed, session: session), "profile rejected: \(selected)")
+            precondition(gate.dequeue(session: session)?.samples == processed)
+            gate.block()
+        }
+        let (mismatchSession, _) = gate.begin(profile: .vind)
+        let foreign = AudioEgressGate(
+        )
+        let (_, foreignSigner) = foreign.begin(profile: .radio)
+        let foreignFrame = foreignSigner.sign(processed, sampleRate: 48_000)
+        precondition(!gate.accept(foreignFrame, session: mismatchSession), "mismatched profile accepted")
+        precondition(gate.isBlocked)
         print("PASS: default blocked, UI no-op, HMAC tampering, unsigned, replay, session reset, buffer purge")
     }
 }

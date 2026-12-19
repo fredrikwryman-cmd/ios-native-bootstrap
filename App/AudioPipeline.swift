@@ -5,7 +5,16 @@ import AVFoundation
 @MainActor
 final class AudioPipeline {
     enum PipelineError: Error { case permissionDenied, invalidBuffer, noVerifiedAudio }
-    struct Clip { let samples: [Float]; let rate: Double }
+    struct Clip {
+        var samples: [Float]
+        let rate: Double
+        let profile: AudioEgressGate.Profile
+        mutating func zeroize() {
+            for i in samples.indices { samples[i] = 0 }
+            samples.removeAll(keepingCapacity: false)
+        }
+    }
+    var onLevel: ((Float) -> Void)?
     private let permissions = AudioSessionManager()
     private let modifier = VoiceModifier()
     private let gate = AudioEgressGate()
@@ -15,6 +24,7 @@ final class AudioPipeline {
     private var signer: AudioEgressGate.Signer?
     private var recorded: [Float] = []
     private var recordedRate: Double?
+    private var selectedProfile: AudioEgressGate.Profile = .dimma
     private var recording = false
     private var tapInstalled = false
     private var generation: UInt64 = 0
@@ -27,8 +37,9 @@ final class AudioPipeline {
             Task { @MainActor [weak self] in self?.cancel() }
         }
     }
-    func start() async throws {
+    func start(profile: AudioEgressGate.Profile = .dimma) async throws {
         cancel()
+        selectedProfile = profile
         let attempt = generation
         guard await permissions.requestMicrophone() else {
             cancel(); throw PipelineError.permissionDenied
@@ -41,14 +52,18 @@ final class AudioPipeline {
             guard format.commonFormat == .pcmFormatFloat32, format.channelCount > 0 else {
                 throw PipelineError.invalidBuffer
             }
-            let pair = gate.begin(profile: .dimma)
+            let pair = gate.begin(profile: profile)
             session = pair.0; signer = pair.1
             input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
                 guard let channel = buffer.floatChannelData?[0] else { return }
                 let samples = Array(UnsafeBufferPointer(start: channel,
                                                         count: Int(buffer.frameLength)))
+                let sum = samples.reduce(0.0) { $0 + Double($1) * Double($1) }
+                let rms = Float(sqrt(sum / Double(max(1, samples.count))))
                 Task { @MainActor [weak self] in
-                    self?.process(samples, rate: format.sampleRate, generation: attempt)
+                    var raw = samples
+                    self?.onLevel?(rms)
+                    self?.process(&raw, rate: format.sampleRate, generation: attempt)
                 }
             }
             tapInstalled = true
@@ -58,11 +73,12 @@ final class AudioPipeline {
             cancel(); throw error
         }
     }
-    private func process(_ raw: [Float], rate: Double, generation attempt: UInt64) {
+    private func process(_ raw: inout [Float], rate: Double, generation attempt: UInt64) {
+        defer { for i in raw.indices { raw[i] = 0 } }
         guard recording, generation == attempt,
               let current = session, let signer = signer else { return }
         do {
-            let signed = try modifier.transformAndSign(raw, sampleRate: rate, signer: signer)
+            let signed = try modifier.transformAndSign(raw, sampleRate: rate, profile: selectedProfile, signer: signer)
             guard gate.accept(signed, session: current),
                   let verified = gate.dequeue(session: current),
                   recorded.count + verified.samples.count <= 48_000 * 120,
@@ -79,7 +95,7 @@ final class AudioPipeline {
         guard recording, let rate = recordedRate, !recorded.isEmpty else {
             cancel(); throw PipelineError.noVerifiedAudio
         }
-        let clip = Clip(samples: recorded, rate: rate)
+        let clip = Clip(samples: recorded, rate: rate, profile: selectedProfile)
         cancel()
         return clip
     }
@@ -89,7 +105,9 @@ final class AudioPipeline {
         generation &+= 1
         recording = false; session = nil; signer = nil
         gate.block()
+        for i in recorded.indices { recorded[i] = 0 }
         recorded.removeAll(keepingCapacity: false)
+        onLevel?(0)
         recordedRate = nil
         if tapInstalled { capture.inputNode.removeTap(onBus: 0); tapInstalled = false }
         capture.stop()

@@ -1,5 +1,7 @@
 import SwiftUI
 import WebKit
+import CryptoKit
+import UIKit
 
 // The Studio remains visually unchanged. Only note operations cross this bridge.
 @MainActor
@@ -22,6 +24,25 @@ final class StudioBridge: ObservableObject {
     private var audioStarting = false
     private var audioReady = false
     private var audioCancelled = false
+    @Published var captureBlocked = UIScreen.main.isCaptured
+    init() {
+        audio.onLevel = { [weak self] rms in
+            self?.send(["event": "audioLevel", "rms": Double(rms)])
+        }
+    }
+    private func receipt() -> String {
+        let digest = SHA256.hash(data: Data(UUID().uuidString.utf8))
+        return digest.prefix(2).map { String(format: "%02X", $0) }.joined()
+    }
+    func purgeAllAudio() {
+        audioGeneration &+= 1
+        audioStarting = false; audioReady = false; audioCancelled = true
+        audio.cancel()
+        for id in Array(clips.keys) {
+            if var clip = clips.removeValue(forKey: id) { clip.zeroize() }
+        }
+        send(["event": "audioPurged"])
+    }
 
     func handle(_ message: WKScriptMessage) {
         guard let payload = message.body as? [String: Any],
@@ -94,14 +115,16 @@ final class StudioBridge: ObservableObject {
               let action = payload["action"] as? String else { return }
         switch action {
         case "startRecording":
-            guard !audioStarting, !audioReady else { return }
+            guard !captureBlocked, !audioStarting, !audioReady else { return }
+            guard let raw = payload["profile"] as? String,
+                  let selected = AudioEgressGate.Profile(rawValue: raw) else { return }
             audioGeneration &+= 1
             let attempt = audioGeneration
             audioCancelled = false
             audioStarting = true
             Task {
                 do {
-                    try await audio.start()
+                    try await audio.start(profile: selected)
                     guard audioGeneration == attempt, !audioCancelled else {
                         audio.cancel(); return
                     }
@@ -122,7 +145,7 @@ final class StudioBridge: ObservableObject {
             audioStarting = false
             audioReady = false
             audio.cancel()
-            send(["event": "audioCancelled"])
+            send(["event": "audioCancelled", "receipt": receipt()])
         case "stopAndCommitRecording":
             guard audioReady, !audioCancelled, !audioStarting else {
                 audioGeneration &+= 1
@@ -142,8 +165,14 @@ final class StudioBridge: ObservableObject {
                 audioReady = false
                 send(["event": "audioError", "message": "Inget verifierat röstljud kunde sparas."])
             }
+        case "discardClip":
+            guard let id = payload["clipId"] as? String,
+                  var clip = clips.removeValue(forKey: id) else { return }
+            audio.stopPlayback()
+            clip.zeroize()
+            send(["event": "audioDiscarded", "clipId": id, "receipt": receipt()])
         case "playVoiceClip":
-            guard let id = payload["clipId"] as? String, let clip = clips[id] else { return }
+            guard !captureBlocked, let id = payload["clipId"] as? String, let clip = clips[id] else { return }
             do {
                 try audio.play(clip)
                 send(["event": "audioPlaying", "clipId": id])
@@ -207,8 +236,10 @@ struct StudioRoot: View {
     enum Tab: Hashable { case design, native }
     @State private var selectedTab: Tab = .design
     @StateObject private var bridge = StudioBridge()
+    @State private var blocked = UIScreen.main.isCaptured
 
     var body: some View {
+        ZStack {
         TabView(selection: $selectedTab) {
             StudioWebView(bridge: bridge)
                 .background(Color(uiColor: .systemBackground))
@@ -217,6 +248,20 @@ struct StudioRoot: View {
             PrototypeChat()
                 .tabItem { Label("Native", systemImage: "lock.shield") }
                 .tag(Tab.native)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
+            blocked = UIScreen.main.isCaptured
+            bridge.captureBlocked = blocked
+            if blocked { bridge.purgeAllAudio() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in
+            bridge.purgeAllAudio()
+        }
+        if blocked {
+            Color.black.ignoresSafeArea()
+            Text("Skärminspelning blockerad")
+                .foregroundColor(.white).font(.headline)
+        }
         }
         .sheet(item: $bridge.reader, onDismiss: { bridge.readerDismissed() }) { route in
             NativeNoteReader(url: route.url) { outcome in
