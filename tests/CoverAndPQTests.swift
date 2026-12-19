@@ -492,6 +492,11 @@ struct CoverAndPQTests {
             precondition(beforeBurn != burning.kemPublicBase64, "FAIL: brannningen ska rotera PQ-nyckeln")
         }
 
+        // Vilken gren som faktiskt kordes, utskrivet: annars gar det inte att se i loggen om den riktiga
+        // ML-KEM-vagen provades eller om bara fallbacken gjorde det.
+        print(PostQuantumKEM.isAvailable
+              ? "ML-KEM: tillgangligt, hela hybridparningen kord mot CryptoKit"
+              : "ML-KEM: saknas pa den har varden, bara den klassiska fallbacken kord")
         print("PASS: cover traffic conditions, jittered 15-35 s schedule, pause on lock, background and lost circuit, "
             + "4096-byte dummies that consume no ratchet state, hybrid pairing root over X25519 + ML-KEM-768, "
             + "downgrade and tamper rejection, and the classical fallback")
