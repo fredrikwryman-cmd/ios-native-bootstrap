@@ -454,5 +454,3 @@ struct StudioChatScreen: View {
         StudioWebView(bridge: bridge).background(Color(uiColor: .systemBackground)).navigationTitle(contact.name).navigationBarTitleDisplayMode(.inline).toolbar(.hidden, for: .tabBar).onAppear { ContactStore.shared.selectedContactID = contact.id; bridge.pushIdentityState() }
     }
 }
-
-extension TrustedContact: Hashable {}
