@@ -550,11 +550,13 @@ function metaLine(text, icon = '') { const m = document.createElement('div'); m.
 function noteHTML(n) {
   if (n.state === 'opened') return `<div class="note tomb fade-in"><span class="tomb-ic">${I.fire}</span><div><div class="tomb-title">Öppnad &amp; raderad</div><div class="tomb-sub">${n.from === 'out' ? 'Öppnad av Alex' : 'Du öppnade den'} · ${n.closedAt}<br>Innehållet finns inte längre på någon enhet.</div></div></div>`;
   if (n.state === 'revoked') return `<div class="note tomb fade-in"><span class="tomb-ic">${I.ban}</span><div><div class="tomb-title">Återkallad</div><div class="tomb-sub">${n.closedAt} · Alex kan inte längre öppna den.</div></div></div>`;
+  if (n.state === 'uncertain') return `<div class="note tomb fade-in" data-native-note="${n.id}"><span class="tomb-ic">${I.info}</span><div><div class="tomb-title">Öppning ej bekräftad</div><div class="tomb-sub">Kan vara förbrukad. <button data-open="${n.id}">Försök manuellt</button></div></div></div>`;
+  if (n.state === 'unavailable') return `<div class="note tomb fade-in"><span class="tomb-ic">${I.ban}</span><div><div class="tomb-title">Otillgänglig</div><div class="tomb-sub">Anteckningen kan inte öppnas.</div></div></div>`;
   const widths = n.from === 'in' ? [94, 80, 58] : [88, 70];
   const act = n.from === 'in'
     ? `<button class="btn-open" data-open="${n.id}">${I.unlock}Öppna en gång</button>`
     : `<span class="pending"><span class="pulse-dot"></span>Väntar på att öppnas</span><button class="btn-revoke" data-revoke="${n.id}">Återkalla</button>`;
-  return `<div class="note${n.fresh ? ' fade-in' : ''}">
+  return `<div class="note${n.fresh ? ' fade-in' : ''}" ${n.native ? `data-native-note="${n.id}"` : ''}>
     <div class="note-top">
       <div class="note-head"><span class="seal">${I.lock}</span><div><div class="note-title">Engångsanteckning</div><div class="note-sub">Förseglad<span class="dot"></span>${n.from === 'in' ? 'från Alex' : 'till Alex'}<span class="dot"></span>${n.sentAt}</div></div></div>
       <div class="redact" aria-hidden="true">${widths.map(w => `<i style="width:${w}%"></i>`).join('')}</div>
@@ -587,12 +589,26 @@ function setNoteState(id, state) {
 }
 
 chat.addEventListener('click', e => {
-  const o = e.target.closest('[data-open]'); if (o) return openSheet(o.dataset.open);
+  const o = e.target.closest('[data-open]'); if (o) {
+    const n = notes[o.dataset.open];
+    if (n?.native) return nativeSend({ action: 'open', id: n.id });
+    return openSheet(o.dataset.open);
+  }
+  const nativeCard = e.target.closest('[data-native-note]');
+  if (nativeCard && !e.target.closest('[data-revoke]')) {
+    const n = notes[nativeCard.dataset.nativeNote];
+    if (n && (n.state === 'sealed' || n.state === 'uncertain')) nativeSend({ action: 'open', id: n.id });
+    return;
+  }
   const r = e.target.closest('[data-revoke]'); if (!r) return;
   if (!r.classList.contains('confirm')) {
     r.classList.add('confirm'); r.textContent = 'Bekräfta';
     setTimeout(() => { if (r.isConnected) { r.classList.remove('confirm'); r.textContent = 'Återkalla'; } }, 3000);
-  } else { setNoteState(r.dataset.revoke, 'revoked'); toast('Anteckningen återkallades', I.ban); }
+  } else {
+    const n = notes[r.dataset.revoke];
+    if (n?.native) { r.disabled = true; nativeSend({ action: 'revoke', id: n.id }); }
+    else { toast('Demokort – ingen riktig återkallelse', I.info); }
+  }
 });
 
 /* ---------- Alex simulation ---------- */
@@ -654,23 +670,43 @@ async function submit() {
   }
   const usePw = $('#pwToggle').checked, pw = $('#pwInput').value;
   if (usePw && !pw) { const pi = $('#pwInput'); pi.classList.remove('shake'); void pi.offsetWidth; pi.classList.add('shake'); toast('Ange ett lösenord', I.key); return; }
+  if (usePw && Array.from(pw.normalize('NFC')).length < 12) { toast('Lösenordet måste ha minst 12 tecken', I.key); return; }
+  if (Array.from(text).length > 10000) { toast('Max 10 000 tecken', I.info); return; }
+  if (!window.webkit?.messageHandlers?.rabbitNotes) { toast('Native Rabbit/Notes saknas', I.info); return; }
   busy = true;
   const enc = $('[data-step="enc"]'), snd = $('[data-step="send"]');
-  enc.className = 'active'; await sleep(750);
-  enc.className = 'done'; snd.className = 'active'; await sleep(450);
-  snd.className = 'done';
-  const n = addNote({ from: 'out', ttl, password: usePw, fresh: true });
-  clearField(); $('#pwToggle').checked = false; $('#pwInput').value = ''; $('#pwInput').disabled = true;
-  toast('Krypterad & skickad', I.lock);
-  setTimeout(() => { enc.className = ''; snd.className = ''; }, 900);
-  busy = false;
-  later(() => {
-    if (notes[n.id]?.state !== 'sealed') return;
-    setNoteState(n.id, 'opened');
-    later(() => alexReply('Läst. Den är borta nu.'), 600);
-  }, 14000);
+  enc.className = 'active'; snd.className = '';
+  nativeSend({ action: 'create', text, ttl: ({'1 h':'1h','24 h':'24h','7 d':'7d','30 d':'30d'})[ttl] || '24h', protected: usePw, password: pw });
+
 }
 function clearField() { msg.value = ''; autosize(); }
+
+
+function nativeSend(payload) {
+  window.webkit?.messageHandlers?.rabbitNotes?.postMessage(payload);
+}
+window.rabbitNativeEvent = function(event) {
+  const enc = $('[data-step="enc"]'), snd = $('[data-step="send"]');
+  if (event.event === 'created') {
+    const n = addNote({ id: event.id, native: true, from: 'out', ttl, password: $('#pwToggle').checked, fresh: true });
+    notes[event.id] = n;
+    clearField(); $('#pwToggle').checked = false; $('#pwInput').value = ''; $('#pwInput').disabled = true;
+    enc.className = 'done'; snd.className = 'done';
+    toast('Anteckning skapad · inte levererad till någon', I.lock);
+    busy = false; setTimeout(() => { enc.className = ''; snd.className = ''; }, 900);
+  } else if (event.event === 'createError' || event.event === 'createUncertain') {
+    busy = false; enc.className = ''; snd.className = '';
+    toast(event.message, I.info);
+  } else if (event.event === 'status') {
+    const n = notes[event.id];
+    if (n?.native) setNoteState(event.id, event.status);
+  } else if (event.event === 'revokeError') {
+    const n = notes[event.id];
+    const button = n?.el?.querySelector('[data-revoke]');
+    if (button) { button.disabled = false; button.classList.remove('confirm'); button.textContent = 'Återkalla'; }
+    toast(event.message, I.info);
+  }
+};
 
 /* ---------- Voice Shield ---------- */
 const mic = $('#mic'), vs = $('#vs'), island = $('#island');
@@ -833,7 +869,7 @@ function seed() {
   timers.forEach(clearTimeout); timers = [];
   if (cur) closeSheet();
   chat.innerHTML = ''; notes = {}; lastFrom = null;
-  chat.insertAdjacentHTML('beforeend', `<div class="day"><b>Idag</b> 09:12</div><div class="sys">${I.shield}<span>Meddelanden och samtal är end-to-end-krypterade. Ingen, inte ens Rabbit/Notes, kan läsa dem.</span></div>`);
+  chat.insertAdjacentHTML('beforeend', `<div class="day"><b>Idag</b> 09:12</div><div class="sys">${I.shield}<span>Lokal chattdemo. Vanliga meddelanden skickas inte och är inte E2EE.</span></div>`);
   bubble('in', 'Hej! Har du fått nya builden?', false);
   bubble('out', 'Japp, testar den nu. Röstskyddet funkar riktigt bra.', false);
   bubble('in', 'Skickar portkoden som engångsanteckning. Lösenordet är kaninens favoritgrönsak.', false);
