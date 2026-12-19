@@ -29,6 +29,8 @@ jobs:
         run: bash scripts/test-native-notes-api.sh
       - name: Audio egress gate regression tests
         run: bash scripts/test-audio-egress-gate.sh
+      - name: E2EE envelope and padded frame tests
+        run: bash scripts/test-crypto-envelope.sh
       - name: StudioBridge regression tests
         run: node --test tests/studio-bridge.test.mjs
       - name: Unsigned iOS Simulator build
