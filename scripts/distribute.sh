@@ -36,7 +36,7 @@ def der_to_raw(der):
         raise ValueError('Invalid ECDSA signature')
     offset = 1
     def length():
-        global offset
+        nonlocal offset
         size = der[offset]; offset += 1
         if size & 0x80:
             count = size & 0x7f
