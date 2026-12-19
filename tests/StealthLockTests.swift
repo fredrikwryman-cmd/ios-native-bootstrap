@@ -6,15 +6,15 @@ struct StealthLockTests {
     /// ETAPP 17: a 3 x 3 grid has only three cells in a row, and the minimum is four, so the two test
     /// gestures turn a corner. Across the top row and down the right side: 0, 1, 2, 5, 8.
     static func topRow() -> UnlockGesture {
-        let across = (0..<30).map { CGPoint(x: Double($0) / 30.0, y: 0.1) }
-        let down = (0..<30).map { CGPoint(x: 0.95, y: Double($0) / 30.0) }
+        let across: [CGPoint] = (0..<30).map { CGPoint(x: Double($0) / 30.0, y: 0.1) }
+        let down: [CGPoint] = (0..<30).map { CGPoint(x: 0.95, y: Double($0) / 30.0) }
         return UnlockGesture(points: across + down)!
     }
 
     /// Down the left column and across the bottom: 0, 3, 6, 7, 8.
     static func leftColumn() -> UnlockGesture {
-        let down = (0..<30).map { CGPoint(x: 0.1, y: Double($0) / 30.0) }
-        let across = (0..<30).map { CGPoint(x: Double($0) / 30.0, y: 0.95) }
+        let down: [CGPoint] = (0..<30).map { CGPoint(x: 0.1, y: Double($0) / 30.0) }
+        let across: [CGPoint] = (0..<30).map { CGPoint(x: Double($0) / 30.0, y: 0.95) }
         return UnlockGesture(points: down + across)!
     }
 
@@ -575,14 +575,24 @@ struct StealthLockTests {
         // En rad eller en diagonal ar bara tre rutor pa ett 3 x 3-rutnat, och minimilangden ar fyra.
         // Banorna vander darfor ned i sista rutan, sa att mappningen gar att mata utan att provet
         // hamnar under gransen.
-        let middleRow = UnlockGesture(points: (0..<30).map { CGPoint(x: Double($0) / 30.0, y: 0.5) }
-                                      + (15..<30).map { CGPoint(x: 0.95, y: Double($0) / 30.0) })
-        precondition(middleRow?.cells == [3, 4, 5, 8],
-                     "FAIL: mittenraden ska vara 3, 4, 5 och sedan 8, var \(middleRow?.cells.map { String($0) }.joined(separator: ",") ?? "nil")")
-        let diagonal = UnlockGesture(points: (0..<30).map { CGPoint(x: Double($0) / 30.0, y: Double($0) / 30.0) }
-                                     + stride(from: 29, through: 15, by: -1).map { CGPoint(x: Double($0) / 30.0, y: 0.95) })
-        precondition(diagonal?.cells == [0, 4, 8, 7],
-                     "FAIL: diagonalen ska vara 0, 4, 8 och sedan 7, var \(diagonal?.cells.map { String($0) }.joined(separator: ",") ?? "nil")")
+        // Banorna byggs rad for rad. Satta ihop till ett enda uttryck gav kompilatorn ett typproblem
+        // den inte loste pa rimlig tid, och ett prov ska vara latt att lasa for bade manniska och
+        // kompilator.
+        var middlePath: [CGPoint] = []
+        for step in 0..<30 { middlePath.append(CGPoint(x: Double(step) / 30.0, y: 0.5)) }
+        for step in 15..<30 { middlePath.append(CGPoint(x: 0.95, y: Double(step) / 30.0)) }
+        let middleRow = UnlockGesture(points: middlePath)
+        let middleCells: [Int] = middleRow?.cells ?? []
+        precondition(middleCells == [3, 4, 5, 8],
+                     "FAIL: mittenraden ska vara 3, 4, 5 och sedan 8")
+
+        var diagonalPath: [CGPoint] = []
+        for step in 0..<30 { diagonalPath.append(CGPoint(x: Double(step) / 30.0, y: Double(step) / 30.0)) }
+        for step in 15..<30 { diagonalPath.append(CGPoint(x: Double(29 - step + 15) / 30.0, y: 0.95)) }
+        let diagonal = UnlockGesture(points: diagonalPath)
+        let diagonalCells: [Int] = diagonal?.cells ?? []
+        precondition(diagonalCells == [0, 4, 8, 7],
+                     "FAIL: diagonalen ska vara 0, 4, 8 och sedan 7")
 
         // En gest som ritades pa det gamla rutnatet gar inte att rita om pa det nya. Den far INTE lamna
         // appen last, for da finns ett las utan nyckel.
