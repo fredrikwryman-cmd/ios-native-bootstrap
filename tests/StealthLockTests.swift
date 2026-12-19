@@ -811,37 +811,66 @@ struct StealthLockTests {
         precondition(flow.stage == .first, "FAIL: for kort bana flyttar inte steget")
         precondition(flow.padGeneration == generationAtStart, "FAIL: for kort bana ska inte bygga om ritytan")
 
-        // Steg 1 taget: steget flyttas OCH ytan tomms. Bada delarna, annars star det gamla monstret kvar
-        // under den nya rubriken.
+        // Steg 1 taget: steget flyttas, det forsta draget sparas, och ritytan byggs INTE om.
+        //
+        // ETAPP 18b: den sista raden ar en rattelse av Etapp 18. Dar kravde provet ett generationsbyte
+        // har, och generationsbytet gav paden en ny identitet mitt i den grona bekraftelsen. SwiftUI
+        // kastade da den pad som just hade accepterat gesten, och det anvandaren sag var en ruta som
+        // blinkade tom i stallet for en bekraftelse. Ytan tomms i stallet av paden sjalv, efter
+        // acceptedHoldDuration, vilket ar det som gor att steg 2 gar att rita.
         let pattern = topRow()
         precondition(flow.record(pattern) == .advanced, "FAIL: ett giltigt monster ska ta steg 1")
         precondition(flow.stage == .confirm, "FAIL: efter steg 1 ska steg 2 vara oppet")
-        precondition(flow.padGeneration == generationAtStart + 1,
-                     "FAIL: ritytan maste byggas om mellan steg 1 och steg 2, annars tar den inga beroringar")
+        precondition(flow.padGeneration == generationAtStart,
+                     "FAIL: steg 1 far inte bygga om paden: det slacker den grona bekraftelsen")
         precondition(flow.title == "Rita samma mönster en gång till för att bekräfta",
                      "FAIL: rubriken ska saga vad steg 2 ar, fick \(flow.title)")
         precondition(flow.canRestart, "FAIL: i steg 2 ska det ga att borja om")
         precondition(flow.firstDraw == pattern, "FAIL: det forsta draget ska ligga kvar att jamfora mot")
+        precondition(!flow.refuses(topRow()), "FAIL: ratt bekraftelse ska besvaras i gront")
 
         // Och steg 2 tas emot. Det ar hela poangen med etappen: ett andra drag gar igenom.
-        let confirmGeneration = flow.padGeneration
         guard case .confirmed(let stored) = flow.record(topRow()) else {
             preconditionFailure("FAIL: ett andra likadant drag ska bekraftas, inte avvisas")
         }
         precondition(stored == pattern, "FAIL: den bekraftade gesten ska vara den som ritades")
-        precondition(flow.padGeneration == confirmGeneration + 1, "FAIL: ytan tomms aven efter bekraftelsen")
         precondition(flow.firstDraw == nil, "FAIL: inget drag far ligga kvar efter en bekraftelse")
         precondition(flow.stage == .first, "FAIL: efter en bekraftelse star flodet redo for nasta inspelning")
 
-        // Tva olika banor: tillbaka till steg 1, med tom ruta. Att lamna det forsta draget kvar har vore
-        // att lata ett halvt misslyckande bestamma vad som sparas.
+        // ETAPP 18b: en felaktig bekraftelse besvaras i ROTT och lamnar anvandaren kvar i steg 2.
+        //
+        // Det har ar en andrad kravstallning, inte ett sankt prov. Etapp 18 tog flodet tillbaka till
+        // steg 1 vid en krock och visade gront pa vagen dit. Att fa det andra draget fel ar ett
+        // fingerfel, inte ett skal att kasta det forsta draget som redan var ratt, och ett gront svar pa
+        // fel bana ar det enda svar som faktiskt vilseleder: den som ser gront tror att monstret sparats.
         var mismatching = GestureEnrollmentFlow(requiresCurrent: false)
         precondition(mismatching.record(topRow()) == .advanced, "FAIL: forsta draget tas emot")
         let beforeMismatch = mismatching.padGeneration
+        // Domaren tillfragas fore record, sa att paden hinner spela rott i stallet for gront.
+        precondition(mismatching.refuses(leftColumn()),
+                     "FAIL: fel bekraftelse ska avvisas, sa att paden skakar och rullar upp linjen")
         precondition(mismatching.record(leftColumn()) == .mismatch, "FAIL: tva olika banor ska sagas vara olika")
-        precondition(mismatching.stage == .first, "FAIL: en krock tar flodet tillbaka till steg 1")
-        precondition(mismatching.firstDraw == nil, "FAIL: en krock far inte lamna kvar ett halvt drag")
-        precondition(mismatching.padGeneration == beforeMismatch + 1, "FAIL: ytan tomms aven efter en krock")
+        precondition(mismatching.stage == .confirm,
+                     "FAIL: en krock ska lamna anvandaren kvar i steg 2 for ett nytt bekraftelseforsok")
+        precondition(mismatching.firstDraw == topRow(),
+                     "FAIL: det forsta draget ska overleva ett felaktigt bekraftelseforsok")
+        precondition(mismatching.canRestart, "FAIL: Borja om ska finnas kvar efter en krock")
+        precondition(mismatching.padGeneration == beforeMismatch,
+                     "FAIL: en krock far inte bygga om paden: det slacker den roda upprullningen")
+        // Och ett nytt forsok pa samma stalle gar igenom.
+        guard case .confirmed(let afterRetry) = mismatching.record(topRow()) else {
+            preconditionFailure("FAIL: ett korrekt forsok efter en krock ska bekraftas")
+        }
+        precondition(afterRetry == topRow(), "FAIL: det bekraftade monstret ska vara det ur steg 1")
+
+        // Flera fel i rad far inte heller flytta flodet eller tappa det forsta draget.
+        var stubborn = GestureEnrollmentFlow(requiresCurrent: false)
+        _ = stubborn.record(topRow())
+        for attempt in 0..<5 {
+            precondition(stubborn.record(leftColumn()) == .mismatch, "FAIL: forsok \(attempt) ska sagas vara fel")
+            precondition(stubborn.stage == .confirm, "FAIL: forsok \(attempt) ska lamna flodet i steg 2")
+            precondition(stubborn.firstDraw == topRow(), "FAIL: forsok \(attempt) far inte tappa steg 1")
+        }
 
         // Borja om: samma sak, pa anvandarens begaran.
         var restarting = GestureEnrollmentFlow(requiresCurrent: false)
@@ -860,31 +889,73 @@ struct StealthLockTests {
         precondition(changing.title == "Rita din nuvarande upplåsningsgest", "FAIL: bevisets rubrik")
         precondition(!changing.canRestart, "FAIL: under beviset finns inget att borja om fran")
         let beforeProof = changing.padGeneration
+        precondition(changing.refuses(leftColumn(), currentMatches: { $0 == topRow() }),
+                     "FAIL: fel nuvarande gest ska ocksa besvaras i rott")
         precondition(changing.record(leftColumn(), currentMatches: { $0 == topRow() }) == .wrongCurrent,
                      "FAIL: fel gest ska sagas vara fel")
         precondition(changing.stage == .verifyCurrent, "FAIL: fel gest flyttar inte steget")
         precondition(changing.padGeneration == beforeProof, "FAIL: fel gest ska inte bygga om ritytan")
+        precondition(!changing.refuses(topRow(), currentMatches: { $0 == topRow() }),
+                     "FAIL: ratt nuvarande gest ska besvaras i gront")
         precondition(changing.record(topRow(), currentMatches: { $0 == topRow() }) == .provenCurrent,
                      "FAIL: ratt gest ska slappa fram inspelningen")
         precondition(changing.stage == .first, "FAIL: efter beviset ritas den nya gesten")
-        precondition(changing.padGeneration == beforeProof + 1, "FAIL: ytan tomms efter beviset")
+        precondition(changing.padGeneration == beforeProof,
+                     "FAIL: beviset far inte bygga om paden: det slacker den grona bekraftelsen")
 
         // Hela vagen igenom i sakerhetscentret, med generationsnumret som bevis pa att varje steg fick en
         // tom ruta att rita pa.
         var full = GestureEnrollmentFlow(requiresCurrent: true)
-        var generations: [Int] = [full.padGeneration]
-        _ = full.record(topRow(), currentMatches: { $0 == topRow() })
-        generations.append(full.padGeneration)
-        _ = full.record(leftColumn())
-        generations.append(full.padGeneration)
+        let generationThroughout = full.padGeneration
+        precondition(full.record(topRow(), currentMatches: { $0 == topRow() }) == .provenCurrent,
+                     "FAIL: beviset ska ga igenom")
+        precondition(full.stage == .first, "FAIL: efter beviset ritas steg 1")
+        precondition(full.record(leftColumn()) == .advanced, "FAIL: steg 1 ska tas emot")
+        precondition(full.stage == .confirm, "FAIL: efter steg 1 kommer steg 2")
         guard case .confirmed = full.record(leftColumn()) else {
             preconditionFailure("FAIL: bevis, drag och bekraftelse ska ga hela vagen igenom")
         }
-        generations.append(full.padGeneration)
-        for step in 1..<generations.count {
-            precondition(generations[step] == generations[step - 1] + 1,
-                         "FAIL: varje steg ska fa en tom ruta, fick \(generations)")
+        precondition(full.padGeneration == generationThroughout,
+                     "FAIL: inget av de tre stegen far bygga om paden, fick \(full.padGeneration)")
+
+        // Borja om ar det enda som bygger om, och det ar ratt dar: ingen animation pagar nar knappen
+        // trycks, och rutan ska tomms pa en gang.
+        var pressing = GestureEnrollmentFlow(requiresCurrent: false)
+        _ = pressing.record(topRow())
+        let beforeButton = pressing.padGeneration
+        pressing.restart()
+        precondition(pressing.padGeneration == beforeButton + 1, "FAIL: Borja om ska tomma rutan direkt")
+        precondition(pressing.stage == .first && pressing.firstDraw == nil,
+                     "FAIL: Borja om ska lamna flodet pa steg 1")
+
+        // En for kort bana avvisas i varje steg, sa att paden alltid skakar i stallet for att saga gront.
+        for flowUnderTest in [GestureEnrollmentFlow(requiresCurrent: false),
+                              GestureEnrollmentFlow(requiresCurrent: true)] {
+            precondition(flowUnderTest.refuses(nil), "FAIL: en for kort bana ska alltid avvisas")
         }
+
+        // =============== ETAPP 18b: BURN i chatt-headern ===============
+
+        // Chattens header har INGEN egen tidtagning. Knappen i sidan rapporterar bara ner och upp, och
+        // native mater pressen med samma BurnController som varje flikfalt. Det ar det som gor att
+        // korttryck och langtryck beter sig likadant dar: det finns bara en implementation att bete sig
+        // enligt. Troskelvardena mats har, och att sidan inte bar nagra egna mats i
+        // tests/studio-bridge.test.mjs.
+        precondition(BurnCountdown.shortPress == 0.3, "FAIL: korttrycket ar under 0,3 s")
+        precondition(BurnCountdown.total == 5.0, "FAIL: langtrycket ar 5,0 s")
+        precondition(BurnCountdown.outcome(forPressOf: 0.0) == .stealthLock, "FAIL: ett tryck laser appen")
+        precondition(BurnCountdown.outcome(forPressOf: 0.299) == .stealthLock,
+                     "FAIL: strax under 0,3 s ar fortfarande ett korttryck")
+        precondition(BurnCountdown.outcome(forPressOf: 0.3) == .cancelled, "FAIL: 0,3 s ar forbi korttrycket")
+        precondition(BurnCountdown.outcome(forPressOf: 4.999) == .cancelled,
+                     "FAIL: att slappa fore 5,0 s ska inte radera nagot")
+        precondition(BurnCountdown.outcome(forPressOf: 5.0) == .totalBurn, "FAIL: 5,0 s raderar")
+        // Och ringen ar densamma: den visas under hallningen och star pa fullt vid noll.
+        precondition(!BurnCountdown.showsRing(elapsed: 0), "FAIL: ingen ring pa ett korttryck")
+        precondition(BurnCountdown.showsRing(elapsed: 1.0), "FAIL: ringen ska synas under hallningen")
+        precondition(abs(BurnCountdown.ringProgress(elapsed: BurnCountdown.total) - 1.0) < 0.001,
+                     "FAIL: ringen ska vara full vid noll")
+
 
         // Bekraftelsen star kvar en halv sekund och slapper sedan. Blir den noll ser anvandaren aldrig att
         // draget togs emot; blir den lang tror anvandaren att rutan hangt sig, vilket var precis buggen.
@@ -902,6 +973,7 @@ struct StealthLockTests {
             + "a 3x3 grid that refuses the old cells and never leaves the app sealed behind a stale gesture, "
             + "snap radius, taper, rollback order and the success sequence, "
             + "and a camera lens whose erf offset keeps every tile clear of its neighbours, "
-              + "and a two-step recording that clears the drawing surface between the draws so the second one is taken")
+              + "and a two-step recording that answers a wrong confirmation in red and keeps the first draw, "
+              + "and one burn press model behind both the chat header and every toolbar")
     }
 }

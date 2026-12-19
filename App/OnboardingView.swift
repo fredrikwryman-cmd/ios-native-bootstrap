@@ -102,7 +102,10 @@ struct OnboardingView: View {
             // emot, och se att ett för kort mönster inte gjorde det.
             GesturePad(style: .visible,
                        judge: { (drawn: UnlockGesture?) -> GesturePad.Verdict? in
-                           drawn == nil ? GesturePad.Verdict.refused : GesturePad.Verdict.accepted
+                           // ETAPP 18b: ett bekräftelsedrag som inte stämmer besvaras i rött, inte i
+                           // grönt. Grön bekräftelse på fel bana är det enda svar som faktiskt
+                           // vilseleder: den som ser grönt tror att mönstret är sparat.
+                           flow.refuses(drawn) ? GesturePad.Verdict.refused : GesturePad.Verdict.accepted
                        }) { drawn in
                 record(drawn, duress: duress)
             }
@@ -153,7 +156,7 @@ struct OnboardingView: View {
         case .advanced:
             hint = ""
         case .mismatch:
-            hint = "De två banorna var inte lika. Börja om."
+            hint = "Inte samma bana. Försök bekräfta igen, eller börja om."
         case .confirmed(let gesture):
             hint = ""
             if duress {

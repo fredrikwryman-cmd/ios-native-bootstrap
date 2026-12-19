@@ -14,6 +14,9 @@ const avatarSwift = read('App/AvatarView.swift');
 // ETAPP 18
 const coverSwift = read('App/CoverTraffic.swift');
 const plist = read('App/Info.plist');
+// ETAPP 18b
+const burnControlSwift = read('App/BurnControl.swift');
+const engineSwift = read('App/CryptoEnvelopeEngine.swift');
 // Normaliserade radslut: filen checkas ut med CRLF pa Windows, och blocken nedan klipps ut pa
 // radslut. Pa runnern ar den LF. Testet ska mata koden, inte utcheckningens radslut.
 const html = readFileSync('App/Studio/index.html', 'utf8').replace(/\r\n/g, '\n');
@@ -430,6 +433,63 @@ const plistKeys = plist.replace(/<!--[\s\S]*?-->/g, '');
 assert.ok(!/<key>ITSEncryptionExportComplianceCode<\/key>/.test(plistKeys),
   'ingen påhittad efterlevnadskod får ligga i Info.plist: den faller vid uppladdning');
 
+
+// ---------- ETAPP 18b: BURN i headern, och decoy-paket som aldrig nar gransnittet ----------
+
+// BURN i chatt-headern beter sig likadant som i flikfalten av ett skal: det finns bara EN
+// implementation. Knappen i sidan tar tiden pa ingenting och vet ingenting om trosklar - den
+// rapporterar att ett finger gick ner och att det gick upp, och native mater pressen.
+const headerBurn = html.slice(html.indexOf('const burnBtn ='), html.indexOf("$('#vsStudioBtn')"));
+assert.ok(/burnSend\('burnDown'\)/.test(headerBurn) && /burnSend\('burnUp'\)/.test(headerBurn),
+  'headerns BURN ska rapportera ner och upp till native');
+assert.ok(!/setTimeout|setInterval|Date\.now|performance\.now/.test(headerBurn),
+  'headerns BURN får inte ta tiden själv: då finns två klockor och de går isär');
+assert.ok(!/0\.3|300|5000|5\.0/.test(headerBurn),
+  'inga tröskelvärden får ligga i sidan: de bor i BurnCountdown och ingen annanstans');
+// Fingret kan lamna knappen utan att slappas. Varje sadan vag maste rapporteras, annars haller native
+// kvar en press som anvandaren tror att de avbrutit.
+for (const ev of ['pointerdown', 'pointerup', 'pointercancel', 'pointerleave']) {
+  assert.ok(new RegExp(`burnBtn\\.addEventListener\\('${ev}'`).test(headerBurn),
+    `headerns BURN ska lyssna på ${ev}, annars kan en press bli hängande`);
+}
+// Native lamnar bada vagarna till samma controller som BurnButton i varje flikfalt anvander.
+assert.ok(/case "burnDown": BurnController\.shared\.beginHold\(\)/.test(swift)
+  && /case "burnUp": BurnController\.shared\.endHold\(\)/.test(swift),
+  'headerns press ska gå till samma BurnController som flikfältens knapp');
+assert.ok(/struct BurnButton/.test(burnControlSwift)
+  && /controller\.beginHold\(\)/.test(burnControlSwift)
+  && /controller\.endHold\(\)/.test(burnControlSwift),
+  'flikfältens knapp ska gå till samma två metoder');
+assert.ok(/static let shared = BurnController\(\)/.test(burnControlSwift),
+  'det ska finnas exakt en controller, annars kan två pressar löpa samtidigt');
+assert.ok(/BurnCountdown\.outcome\(forPressOf: total\)/.test(burnControlSwift),
+  'utfallet ska avgöras av BurnCountdown, oavsett var pressen gjordes');
+
+// Decoy-paket: tre lås, och det räcker att ett av dem håller.
+//
+// Ett. Enheten hämtar bara från köer som hör till en känd kontakt. Decoy-kön är ingens inkorg, så
+// paketet läses aldrig ens.
+assert.ok(/contacts\.first\(where: \{ \$0\.inboxQueueId == queueId \}\) else \{ return false \}/.test(swift),
+  'ett kuvert från en kö som ingen kontakt äger ska inte ens öppnas');
+// Tva. Ett oppnat cover-kuvert lamnar funktionen fore varje pushRelay.
+const handleStart = swift.indexOf('if opened.kind == "cover" { return true }');
+assert.ok(handleStart > 0, 'ett cover-kuvert ska konsumeras och glömmas');
+const afterCover = swift.slice(handleStart);
+assert.ok(afterCover.indexOf('pushRelay') > 0,
+  'cover-raden ska ligga före varje pushRelay i mottagningen');
+assert.ok(swift.indexOf('pushRelay(["event": "relayMessage"') > handleStart,
+  'inget cover-kuvert får nå relayMessage: raden som släpper det ligger före');
+// Tre. Nyttolasten bar ingen text att visa aven om nagon ritade den.
+assert.ok(/case "cover":[\s\S]{0,900}?kind: "cover"[^\n]*text: nil/.test(engineSwift),
+  'ett dekrypterat cover-kuvert ska bära text: nil');
+assert.ok(/guard inner\.text == CoverTraffic\.marker/.test(engineSwift),
+  'bara den slutna token får finnas i en attrapp; allt annat avvisas som trasigt');
+
+// Och sidan har ingen vag att rita ett cover-paket pa: relayets handelselista kanner inte till det.
+const relaySource = html.slice(html.indexOf('window.rabbitNativeRelayEvent'));
+assert.ok(!/'cover'|"cover"|cover_dummy/.test(relaySource),
+  'sidan ska inte känna till cover-paket alls: det som inte finns går inte att rita');
+
 console.log('PASS: open/revoke guard model, stale generations and JS timer cancellation, '
   + 'burn-after-reading countdown and deletion, DOM wipe on Stealth Lock, closed system notices, '
   + 'light theme pushed from native and a chat that reaches the bottom edge, '
@@ -438,4 +498,6 @@ console.log('PASS: open/revoke guard model, stale generations and JS timer cance
   + 'a 3x3 pattern pad with measurable physics and one avatar shape everywhere, '
   + 'a symmetric chat header whose four round elements share one size rule, '
   + 'cover traffic that no longer falls silent without a pairing, '
-  + 'and an export declaration that matches what the app actually does');
+  + 'an export declaration that matches what the app actually does, '
+  + 'one burn press model with no clock of its own in the page, '
+  + 'and decoy packets that cannot reach the interface by any of three routes');

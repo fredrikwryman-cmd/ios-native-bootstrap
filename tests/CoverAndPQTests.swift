@@ -106,6 +106,16 @@ struct CoverAndPQTests {
         precondition(decoy.queueId == decoy.queueId && decoy.dhPubBase64 == decoy.dhPubBase64,
                      "FAIL: en och samma decoy ska ligga still sa lange appen kor")
 
+        // ETAPP 18b: decoy-kon ar ingens inkorg. Enheten hamtar bara fran koer som hor till en kand
+        // kontakt, sa ett paket till den har kon lases aldrig ens - det ar det yttersta skalet till att
+        // en decoy-attrapp inte kan dyka upp som ett meddelande eller en notis. Provet visar att
+        // adressrummet ar sa stort att en kollision inte ar nagot att rakna med: 32 byte.
+        let inboxes = Set((0..<256).map { _ in CoverTraffic.randomQueueId() })
+        precondition(inboxes.count == 256, "FAIL: tva koer ska aldrig sammanfalla")
+        precondition(!inboxes.contains(decoy.queueId), "FAIL: decoy-kon far inte vara nagon annans inkorg")
+        let ownInbox = IdentityManager(ephemeral: true).inboxQueue.queueId
+        precondition(ownInbox != decoy.queueId, "FAIL: decoy-kon far inte vara enhetens egen inkorg")
+
         // Och det viktiga: en attrapp till decoy-kon ar ett kuvert som vager exakt lika mycket pa traden
         // som en attrapp till en parad kontakt. Vore den en enda byte annorlunda vore den varre an
         // ingen attrapp alls, for da skulle just de paketen ga att plocka ut.

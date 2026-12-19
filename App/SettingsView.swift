@@ -227,7 +227,9 @@ struct GestureChangeView: View {
                     .font(.headline).multilineTextAlignment(.center)
                 GesturePad(style: .visible,
                            judge: { (drawn: UnlockGesture?) -> GesturePad.Verdict? in
-                               drawn == nil ? GesturePad.Verdict.refused : GesturePad.Verdict.accepted
+                               // ETAPP 18b: rött på fel bekräftelse, och rött på fel nuvarande gest.
+                               flow.refuses(drawn, currentMatches: { lock.verifiesUnlockGesture($0) })
+                                   ? GesturePad.Verdict.refused : GesturePad.Verdict.accepted
                            }) { handle($0) }
                     .id(flow.padGeneration)
                     .aspectRatio(1, contentMode: .fit)
@@ -257,7 +259,7 @@ struct GestureChangeView: View {
         case .provenCurrent, .advanced:
             hint = ""
         case .mismatch:
-            hint = "Banorna var inte lika. Börja om."
+            hint = "Inte samma bana. Försök bekräfta igen, eller börja om."
         case .confirmed(let gesture):
             switch kind {
             case .unlock:
