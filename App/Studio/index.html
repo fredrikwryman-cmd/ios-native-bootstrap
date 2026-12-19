@@ -263,51 +263,40 @@ body[data-theme="dark"] .phone{background:linear-gradient(140deg,#5B5955 0%,#2E2
 .home{position:absolute;left:0;right:0;bottom:0;height:22px;display:flex;justify-content:center;align-items:flex-end;padding-bottom:7px;pointer-events:none;z-index:7}
 .home i{width:136px;height:5px;border-radius:3px;background:var(--fg);opacity:.9}
 
-/* Voice shield panel */
-.vs{position:absolute;left:10px;right:10px;bottom:calc(100% + 10px);border-radius:22px;padding:14px;background:var(--note);color:var(--note-fg);box-shadow:0 20px 40px -14px rgba(0,0,0,.5);border:1px solid rgba(19,185,125,.2);transform:translateY(20px) scale(.94);opacity:0;pointer-events:none;transition:transform .45s var(--spring),opacity .25s}
-.vs.show{transform:none;opacity:1}
-.vs-top{display:flex;justify-content:space-between;align-items:center}
-.vs-title{display:flex;align-items:center;gap:6px;font-weight:650;font-size:14px}
-.vs-title svg{width:16px;height:16px;color:var(--emerald-2)}
-.vs-time{font-family:var(--mono);font-size:13px;color:#A9F0D2}
-.vs-prof{font-size:11.5px;color:var(--note-mut);margin-top:2px;font-family:var(--mono)}
-.vs-wave{display:flex;align-items:center;gap:3px;height:44px;margin:10px 0}
-.vs-wave i{flex:1;height:4px;border-radius:2px;background:var(--emerald-2);transition:height .12s,background .3s,opacity .3s}
-.vs[data-s="muted"] .vs-wave i{background:#6b6b70;height:3px !important}
-.vs[data-s="preview"] .vs-wave i{opacity:.55}
-.vs-states{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:rgba(255,255,255,.06);border-radius:10px;padding:3px}
-.vs-states span{display:flex;align-items:center;justify-content:center;gap:5px;font-size:11.5px;font-weight:600;height:28px;border-radius:8px;color:var(--note-mut);transition:background .3s,color .3s}
-.vs-states span svg{width:12px;height:12px}
-.vs[data-s="muted"] [data-s="muted"]{background:rgba(255,255,255,.14);color:#fff}
-.vs[data-s="preview"] [data-s="preview"]{background:rgba(19,185,125,.2);color:#A9F0D2}
-.vs[data-s="tx"] [data-s="tx"]{background:var(--emerald-2);color:#052116}
-.vs-hint{font-size:11.5px;color:var(--note-mut);text-align:center;margin-top:9px;line-height:1.4}
-
-
-/* 02B-2: modal voice review, above all chat layers */
-.vs-backdrop{position:fixed;inset:0;background:rgba(5,15,11,.58);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);z-index:40;pointer-events:auto}
-.vs-backdrop[hidden]{display:none}
-.vs.show{pointer-events:auto}
-.vs[data-s="review"],.vs[data-s="shredded"]{position:fixed;left:18px;right:18px;top:50%;bottom:auto;transform:translateY(-50%);z-index:50;padding:22px 18px;border-radius:26px;opacity:1;pointer-events:auto;max-height:calc(100dvh - 36px);overflow-y:auto;box-shadow:0 30px 80px rgba(0,0,0,.65)}
-.vs[data-s="review"] .vs-title,.vs[data-s="shredded"] .vs-title{font-size:18px}
-.vs[data-s="review"] .vs-wave,.vs[data-s="shredded"] .vs-wave{height:78px;margin:18px 0}
-.vs[data-s="review"] .vs-hint,.vs[data-s="shredded"] .vs-hint{font-size:13px;margin-top:15px}
-#vsProfiles{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0}
-#vsProfiles button{background:rgba(255,255,255,.10);color:var(--note-fg);border:1px solid rgba(255,255,255,.14);padding:9px 12px;border-radius:999px;font-size:12px;font-weight:650;transition:transform .1s ease,background .15s ease}
-#vsProfiles button[aria-pressed="true"]{background:#13B97D;color:#052116;border-color:#13B97D}
-#vsProfiles button:active{transform:scale(.95)}
-#vsReview{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:18px}
-#vsReview[hidden]{display:none}
-#vsReview button{height:74px;border-radius:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-weight:700;font-size:13px;transition:transform .1s ease;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.16);color:var(--note-fg)}
-#vsReview button:active{transform:scale(.94)}
-#vsReview button svg{width:24px;height:24px}
-#vsDiscardBtn{background:rgba(255,69,58,.22)!important;color:#FF857D!important;border:1px solid rgba(255,69,58,.35)!important}
-#vsSendBtn{background:#13B97D!important;color:#052116!important;border-color:#13B97D!important}
-#vsReceipt{font-size:13px;line-height:1.55;margin-top:12px}
-.vs[data-s="shredded"] #vsReview{display:none}
-#vsReceipt:empty{display:none}
-#vsCloseReceipt{display:block;width:100%;margin-top:14px;padding:12px;border-radius:14px;background:rgba(255,255,255,.12);font-weight:700}
-#vsCloseReceipt[hidden]{display:none}
+/* Voice shield backdrop & panel (Rabbit Hardware Card DNA) */
+.vs-backdrop{position:fixed;inset:0;background:rgba(4,14,10,.66);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);z-index:190;display:none}
+.vs-backdrop.show{display:block}
+.vs{display:none;position:absolute;left:10px;right:10px;bottom:calc(100% + 10px);border-radius:22px;padding:14px 16px;background:var(--note);color:#F3FBF7;box-shadow:0 22px 44px -12px rgba(0,0,0,.62),0 0 0 1px rgba(19,185,125,.28);z-index:200;overflow:hidden}
+.vs::before{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(-45deg,rgba(19,185,125,.055) 0 6px,transparent 6px 14px);mask-image:linear-gradient(90deg,#000 0%,transparent 16%,transparent 84%,#000 100%);-webkit-mask-image:linear-gradient(90deg,#000 0%,transparent 16%,transparent 84%,#000 100%)}
+.vs.show{display:block}
+.vs[data-s="review"],.vs[data-s="shredded"]{position:fixed;left:16px;right:16px;bottom:auto;top:50%;transform:translateY(-50%);max-width:360px;margin:0 auto;padding:20px 18px;border-radius:26px;box-shadow:0 30px 60px -12px rgba(0,0,0,.8),0 0 0 1px rgba(19,185,125,.38)}
+.vs-top{position:relative;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.vs-title{display:flex;align-items:center;gap:9px;font-weight:700;font-size:15px;color:#FFFFFF;letter-spacing:-.01em}
+.vs-badge{width:30px;height:30px;border-radius:9px;background:rgba(19,185,125,.16);border:1px solid rgba(19,185,125,.32);display:grid;place-items:center;color:var(--emerald-2);flex-shrink:0}
+.vs-badge svg{width:16px;height:16px}
+.vs-time{font-family:var(--mono);font-size:13px;font-weight:600;color:#6EE7B7;background:rgba(19,185,125,.12);padding:3px 8px;border-radius:8px;border:1px solid rgba(19,185,125,.22)}
+.vs-prof{position:relative;font-size:11.5px;color:#9CAFA6;margin-top:6px;font-family:var(--mono)}
+.vs-wave{position:relative;display:flex;align-items:center;gap:3px;height:34px;margin:10px 0 4px}
+.vs[data-s="review"] .vs-wave{height:42px;margin:14px 0}
+.vs-wave i{flex:1;height:4px;border-radius:2px;background:var(--emerald-2);transition:height .08s,background .2s}
+.vs[data-s="muted"] .vs-wave i{background:#EF4444;height:3px !important}
+.vs-profiles{position:relative;display:grid;grid-template-columns:repeat(5,1fr);gap:4px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:3px;margin-top:8px}
+.vs-profiles button{all:unset;box-sizing:border-box;display:flex;align-items:center;justify-content:center;height:30px;border-radius:9px;font-size:11px;font-weight:650;color:#A7B8B0;cursor:pointer;transition:transform .1s ease,background .15s,color .15s;-webkit-tap-highlight-color:transparent}
+.vs-profiles button:active{transform:scale(.93)}
+.vs-profiles button[aria-checked="true"]{background:var(--emerald-2);color:#041A11;font-weight:750;box-shadow:0 2px 8px rgba(19,185,125,.35)}
+.vs-review{position:relative;display:none;grid-template-columns:1fr 1fr 1.25fr;gap:8px;margin-top:14px}
+.vs[data-s="review"] .vs-review{display:grid}
+.vs-rev-btn{all:unset;box-sizing:border-box;height:54px;border-radius:15px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;font-weight:700;cursor:pointer;transition:transform .1s ease,filter .1s ease;-webkit-tap-highlight-color:transparent}
+.vs-rev-btn:active{transform:scale(.93);filter:brightness(.88)}
+.vs-rev-btn svg{width:18px;height:18px}
+.vs-rev-btn.play-clip{background:rgba(255,255,255,.12);color:#FFFFFF;border:1px solid rgba(255,255,255,.2)}
+.vs-rev-btn.discard{background:rgba(239,68,68,.2);color:#FCA5A5;border:1px solid rgba(239,68,68,.38)}
+.vs-rev-btn.send-clip{background:var(--emerald-2);color:#041A11;font-weight:750;box-shadow:0 6px 18px rgba(19,185,125,.35)}
+.vs-shred{position:relative;display:none;padding:12px;border-radius:14px;background:rgba(239,68,68,.16);border:1px solid rgba(239,68,68,.35);color:#FECACA;font-size:12px;line-height:1.45;font-family:var(--mono);margin-top:12px}
+.vs[data-s="shredded"] .vs-shred{display:block}
+.vs-close{all:unset;box-sizing:border-box;display:none;width:100%;height:42px;margin-top:10px;border-radius:12px;background:rgba(255,255,255,.12);color:#FFFFFF;font-size:13px;font-weight:650;align-items:center;justify-content:center;cursor:pointer}
+.vs[data-s="shredded"] .vs-close{display:flex}
+.vs-hint{position:relative;font-size:11.5px;color:#8FA59B;text-align:center;margin-top:10px;line-height:1.35}
 
 /* Toast */
 .toast{position:absolute;top:150px;left:50%;transform:translate(-50%,-30px) scale(.9);opacity:0;z-index:70;background:var(--card);color:var(--fg);font-size:13px;font-weight:600;padding:9px 14px;border-radius:16px;box-shadow:0 10px 30px -8px rgba(0,0,0,.3),0 0 0 .5px var(--line);display:flex;gap:7px;align-items:center;white-space:nowrap;transition:transform .5s var(--spring),opacity .25s;pointer-events:none}
@@ -434,25 +423,30 @@ body>.toolbar,.hint,.stage::before{display:none!important}
               <div class="chat" id="chat" aria-live="polite"></div>
 
               <div class="composer" id="composer" data-mode="text">
-                <div class="vs" id="vs" data-s="preview" aria-hidden="true">
-                  <div class="vs-top"><span class="vs-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/></svg>Röstskydd</span><span class="vs-time" id="vsTime">0:00</span></div>
-                  <div class="vs-prof" id="vsProfiles" role="group" aria-label="Röstprofil">
-                    <button type="button" data-profile="vind">Vind</button>
-                    <button type="button" data-profile="radio">Radio</button>
-                    <button type="button" data-profile="skugga">Skugga</button>
-                    <button type="button" data-profile="dimma">Dimma</button>
-                    <button type="button" data-profile="ren">Ren</button>
-                  </div>
-                  <div class="vs-wave" id="vsWave"></div>
-                  <div class="vs-review" id="vsReview" hidden>
-                    <button type="button" id="vsPlayBtn"><svg id="vsPlayIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg><span id="vsPlayLabel">Lyssna</span></button>
-                    <button type="button" id="vsDiscardBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v7M14 10v7"/></svg><span>Kasta</span></button>
-                    <button type="button" id="vsSendBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg><span>Skicka</span></button>
-                  </div>
-                  <div id="vsReceipt" role="status"></div>
-                  <button type="button" id="vsCloseReceipt" hidden>Stäng</button>
-                  <div class="vs-hint" id="vsHint">Håll kvar för att spela in</div>
-                </div>
+                <div class="vs-backdrop" id="vsBackdrop" aria-hidden="true"></div>
+<div class="vs" id="vs" data-s="idle" aria-hidden="true">
+  <div class="vs-top">
+    <span class="vs-title"><span class="vs-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/></svg></span>Röstskydd</span>
+    <span class="vs-time" id="vsTime">0:00</span>
+  </div>
+  <div class="vs-prof" id="vsProf">Förseglad · Dimma · ihopbränd i realtid</div>
+  <div class="vs-wave" id="vsWave"></div>
+  <div class="vs-profiles" id="vsProfiles" role="radiogroup" aria-label="Röstprofil">
+    <button type="button" role="radio" data-prof="vind" aria-checked="false">Vind</button>
+    <button type="button" role="radio" data-prof="radio" aria-checked="false">Radio</button>
+    <button type="button" role="radio" data-prof="skugga" aria-checked="false">Skugga</button>
+    <button type="button" role="radio" data-prof="dimma" aria-checked="true">Dimma</button>
+    <button type="button" role="radio" data-prof="ren" aria-checked="false">Ren</button>
+  </div>
+  <div class="vs-review" id="vsReview">
+    <button type="button" class="vs-rev-btn play-clip" id="vsPlayBtn"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><span>Lyssna</span></button>
+    <button type="button" class="vs-rev-btn discard" id="vsDiscardBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg><span>Kasta</span></button>
+    <button type="button" class="vs-rev-btn send-clip" id="vsSendBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg><span>Skicka</span></button>
+  </div>
+  <div class="vs-shred" id="vsShred"></div>
+  <button type="button" class="vs-close" id="vsCloseBtn">Stäng</button>
+  <div class="vs-hint" id="vsHint">Håll in mikrofonen · ←/→ dra för att avbryta</div>
+</div>
 
                 <div class="opts" id="opts">
                   <div class="opts-in">
@@ -774,44 +768,41 @@ const profiles = ['vind','radio','skugga','dimma','ren'];
 let selectedProfile = 'dimma';
 try { const saved = localStorage.getItem('rabbitVoiceProfile'); if (profiles.includes(saved)) selectedProfile = saved; } catch {}
 let rec = null, pendingVoiceCommit = false, reviewClip = null, activeVoiceButton = null;
-const review = $('#vsReview'), receiptView = $('#vsReceipt');
-const vsHome = vs.parentElement;
-const vsBackdrop = document.createElement('div');
-vsBackdrop.className = 'vs-backdrop';
-vsBackdrop.hidden = true;
-document.body.appendChild(vsBackdrop);
+const review = $('#vsReview'), receiptView = $('#vsShred');
+const vsHome = vs.parentElement, vsBackdrop = $('#vsBackdrop');
 function syncVoiceFocus(state) {
   const focus = state === 'review' || state === 'shredded';
   if (focus) {
     if (vs.parentElement !== document.body) document.body.appendChild(vs);
-    vsBackdrop.hidden = false;
-  } else {
-    vsBackdrop.hidden = true;
-    if (vs.parentElement !== vsHome) vsHome.insertBefore(vs,vsHome.firstChild);
+    if (vsBackdrop.parentElement !== document.body) document.body.appendChild(vsBackdrop);
+  } else if (vs.parentElement !== vsHome) {
+    vsHome.insertBefore(vs, vsHome.firstChild);
   }
+  vsBackdrop.classList.toggle('show', focus);
+  vs.setAttribute('aria-hidden', String(!vs.classList.contains('show')));
 }
 function setReviewPlayback(playing) {
-  $('#vsPlayLabel').textContent = playing ? 'Stopp' : 'Lyssna';
-  $('#vsPlayIcon').innerHTML = playing
+  const button = $('#vsPlayBtn');
+  button.querySelector('span').textContent = playing ? 'Stopp' : 'Lyssna';
+  button.querySelector('svg').innerHTML = playing
     ? '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>'
-    : '<path d="M7 4.5v15l12-7.5z"/>';
+    : '<path d="M8 5v14l11-7z"/>';
 }
-$('#vsCloseReceipt').addEventListener('click', () => {
+$('#vsCloseBtn').addEventListener('click', () => {
   receiptView.textContent = '';
-  $('#vsCloseReceipt').hidden = true;
   vs.classList.remove('show');
-  syncVoiceFocus('idle');
+  setVState('idle');
 });
 function refreshProfile() {
-  $$('[data-profile]', $('#vsProfiles')).forEach(button => {
-    const active = button.dataset.profile === selectedProfile;
-    button.setAttribute('aria-pressed', String(active));
-    button.style.fontWeight = active ? '800' : '400';
+  $$('[data-prof]', $('#vsProfiles')).forEach(button => {
+    const active = button.dataset.prof === selectedProfile;
+    button.setAttribute('aria-checked', String(active));
+
   });
 }
 refreshProfile();
-$$('[data-profile]', $('#vsProfiles')).forEach(button => button.addEventListener('click', () => {
-  const next = button.dataset.profile;
+$$('[data-prof]', $('#vsProfiles')).forEach(button => button.addEventListener('click', () => {
+  const next = button.dataset.prof;
   if (!profiles.includes(next) || next === selectedProfile) return;
   if (rec) { rec.cancelled = true; endRec(); }
   if (reviewClip) discardReview();
@@ -821,6 +812,7 @@ $$('[data-profile]', $('#vsProfiles')).forEach(button => button.addEventListener
 }));
 function setVState(state) {
   vs.dataset.s = state; island.dataset.s = state;
+  $('#vsProf').textContent = 'Förseglad · ' + selectedProfile[0].toUpperCase() + selectedProfile.slice(1) + ' · ihopbränd i realtid';
   syncVoiceFocus(state);
   mic.classList.toggle('muted', state === 'muted');
   $('#islLabel').textContent = { muted:'Tystad', preview:'Förhandsvisar', tx:'Röstskydd', review:'Granska' }[state] || 'Röstskydd';
@@ -828,11 +820,11 @@ function setVState(state) {
     state === 'muted' ? 'Inspelningen avbröts' : 'Håll kvar för att spela in · ← dra för att avbryta';
 }
 function startRec(x) {
-  if (rec || pendingVoiceCommit || reviewClip) return;
+  if (rec || pendingVoiceCommit || reviewClip || vs.dataset.s === 'shredded') return;
   if (!window.webkit?.messageHandlers?.rabbitAudio) return toast('Native ljudkedja saknas', I.info);
   rec = { x0:x, t0:Date.now(), txStart:0, ready:false, cancelled:false };
   receiptView.textContent = '';
-  $('#vsCloseReceipt').hidden = true;
+
   mic.classList.add('holding'); vs.classList.add('show'); island.classList.add('live');
   setVState('preview');
   nativeAudio({action:'startRecording', profile:selectedProfile});
@@ -877,7 +869,7 @@ mic.addEventListener('contextmenu', e => e.preventDefault());
 function discardReview() {
   if (!reviewClip) return;
   const id = reviewClip.id;
-  reviewClip = null; review.hidden = true;
+  reviewClip = null;
   nativeAudio({action:'stopVoiceClip'});
   nativeAudio({action:'discardClip',clipId:id});
 }
@@ -897,7 +889,7 @@ $('#vsPlayBtn').addEventListener('click', () => {
 $('#vsSendBtn').addEventListener('click', () => {
   if (!reviewClip) return;
   const clip = reviewClip;
-  reviewClip = null; review.hidden = true; vs.classList.remove('show');
+  reviewClip = null; vs.classList.remove('show');
   syncVoiceFocus('idle');
   nativeAudio({action:'stopVoiceClip'});
   addVoice(clip.duration,clip.id,clip.profile);
@@ -928,16 +920,16 @@ window.rabbitNativeAudioEvent = event => {
   } else if (event.event === 'audioCommitted') {
     pendingVoiceCommit = false;
     reviewClip = {id:event.clipId,duration:event.duration,profile:selectedProfile,playing:false};
-    review.hidden = false; vs.classList.add('show'); setVState('review');
+    vs.classList.add('show'); setVState('review');
     setReviewPlayback(false);
   } else if (event.event === 'audioDiscarded') {
     receiptView.textContent = 'Ljudbuffert makulerad · 0 bytes kvar i aktiv klippbuffert · Nyckelsession roterad · ID #'+event.receipt;
     vs.classList.add('show'); setVState('shredded');
-    $('#vsCloseReceipt').hidden = false;
+
   } else if (event.event === 'audioCancelled') {
     if (event.receipt) receiptView.textContent = 'Inspelning avbruten · ID #'+event.receipt;
   } else if (event.event === 'audioPurged') {
-    reviewClip = null; pendingVoiceCommit = false; review.hidden = true;
+    reviewClip = null; pendingVoiceCommit = false;
     if (rec) { clearInterval(rec.iv); rec = null; }
     vs.classList.remove('show'); syncVoiceFocus('idle');
   } else if (event.event === 'audioError') {
