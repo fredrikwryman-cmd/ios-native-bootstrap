@@ -11,6 +11,11 @@ struct PublicContactBundle: Codable, Equatable {
     let sigPub: String
     let inboxQueueId: String
     let inboxFetchToken: String
+    /// ETAPP 15: the ML-KEM-768 encapsulation key, when this device has one. Optional on purpose: a
+    /// bundle made before Etapp 15, or by a device whose OS has no ML-KEM, simply has no field here and
+    /// still decodes and verifies. The signature covers it when it is present, so it cannot be added,
+    /// removed or swapped on the way.
+    let kemPub: String?
     let sig: String
 
     var inboxQueue: RelayQueue { RelayQueue(queueId: inboxQueueId, fetchToken: inboxFetchToken) }
@@ -22,16 +27,21 @@ final class IdentityManager: ObservableObject {
     private let service = "se.rabbitnotes.ios.identity.v1"
     private let dhAccount = "curve25519.dh.private"
     private let sigAccount = "ed25519.sig.private"
+    private let kemAccount = "mlkem768.seed"
     private let nameKey = "rabbit.identity.displayName"
 
     @Published private(set) var displayName: String
     @Published private(set) var dhPrivateKey: Curve25519.KeyAgreement.PrivateKey
     @Published private(set) var sigPrivateKey: Curve25519.Signing.PrivateKey
+    /// ETAPP 15: the seed the ML-KEM decapsulation key is grown from, never the key itself. nil on a
+    /// device whose OS has no ML-KEM, which is every device below iOS 26.
+    @Published private(set) var kemSeed: Data?
 
     init(ephemeral: Bool = false) {
         if ephemeral {
             self.dhPrivateKey = Curve25519.KeyAgreement.PrivateKey()
             self.sigPrivateKey = Curve25519.Signing.PrivateKey()
+            self.kemSeed = PostQuantumKEM.generate()?.seed
             self.displayName = Self.randomAlias()
             return
         }
@@ -54,6 +64,25 @@ final class IdentityManager: ObservableObject {
             self.dhPrivateKey = dh
             self.sigPrivateKey = sig
         }
+        // ETAPP 15: an identity created before Etapp 15 has no seed stored. One is minted on the next
+        // launch rather than forcing the user through a new pairing, so an upgraded app starts handing
+        // out hybrid-capable bundles without touching the pairings it already has. Those keep the
+        // classical root they were built on; the PQ half only ever enters at pairing time.
+        if let stored = Self.loadKeychain(service: service, account: kemAccount),
+           stored.count == PostQuantumKEM.seedBytes {
+            self.kemSeed = stored
+        } else if let fresh = PostQuantumKEM.generate() {
+            Self.saveKeychain(fresh.seed, service: service, account: kemAccount)
+            self.kemSeed = fresh.seed
+        } else {
+            self.kemSeed = nil
+        }
+    }
+
+    /// The encapsulation key to publish, regrown from the seed. nil where there is no seed.
+    var kemPublicBase64: String? {
+        guard let kemSeed, let pub = PostQuantumKEM.publicKey(fromSeed: kemSeed) else { return nil }
+        return pub.base64EncodedString()
     }
 
     func updateDisplayName(_ newName: String) {
@@ -82,9 +111,10 @@ final class IdentityManager: ObservableObject {
     func publicBundle(inboxQueue: RelayQueue) throws -> PublicContactBundle {
         let dhB64 = dhPrivateKey.publicKey.rawRepresentation.base64EncodedString()
         let sigB64 = sigPrivateKey.publicKey.rawRepresentation.base64EncodedString()
-        let payload = Self.bundlePayload(name: displayName, dhPub: dhB64, sigPub: sigB64, queue: inboxQueue)
+        let kemB64 = kemPublicBase64
+        let payload = Self.bundlePayload(name: displayName, dhPub: dhB64, sigPub: sigB64, queue: inboxQueue, kemPub: kemB64)
         let signature = try sigPrivateKey.signature(for: payload)
-        return PublicContactBundle(v: 2, name: displayName, dhPub: dhB64, sigPub: sigB64, inboxQueueId: inboxQueue.queueId, inboxFetchToken: inboxQueue.fetchToken, sig: signature.base64EncodedString())
+        return PublicContactBundle(v: 2, name: displayName, dhPub: dhB64, sigPub: sigB64, inboxQueueId: inboxQueue.queueId, inboxFetchToken: inboxQueue.fetchToken, kemPub: kemB64, sig: signature.base64EncodedString())
     }
 
     func inviteCode(inboxQueue: RelayQueue) -> String {
@@ -98,8 +128,13 @@ final class IdentityManager: ObservableObject {
         return code.isEmpty ? nil : URL(string: "rabbit://contact?d=\(code)")
     }
 
-    private static func bundlePayload(name: String, dhPub: String, sigPub: String, queue: RelayQueue) -> Data {
-        Data("rabbit-id-v2|\(name)|\(dhPub)|\(sigPub)|\(queue.queueId)|\(queue.fetchToken)".utf8)
+    /// ETAPP 15: the KEM key is appended only when there is one, so a bundle without it signs exactly
+    /// the bytes Etapp 10 signed and old codes keep verifying. With one, the field is inside the
+    /// signature, which is what stops anyone stripping it to force a classical pairing.
+    private static func bundlePayload(name: String, dhPub: String, sigPub: String, queue: RelayQueue, kemPub: String?) -> Data {
+        var text = "rabbit-id-v2|\(name)|\(dhPub)|\(sigPub)|\(queue.queueId)|\(queue.fetchToken)"
+        if let kemPub { text += "|kem|\(kemPub)" }
+        return Data(text.utf8)
     }
 
     static func verifyAndDecode(_ rawInput: String) -> PublicContactBundle? {
@@ -117,7 +152,10 @@ final class IdentityManager: ObservableObject {
               let sigData = Data(base64Encoded: bundle.sig),
               dhPubData.count == 32, sigPubData.count == 32,
               let sigPub = try? Curve25519.Signing.PublicKey(rawRepresentation: sigPubData) else { return nil }
-        let payload = bundlePayload(name: bundle.name, dhPub: bundle.dhPub, sigPub: bundle.sigPub, queue: bundle.inboxQueue)
+        // A KEM field of the wrong length is a malformed bundle, not a bundle without one: refusing it
+        // outright is what keeps "absent" meaning absent.
+        if bundle.kemPub != nil, PostQuantumKEM.publicKeyData(fromBase64: bundle.kemPub) == nil { return nil }
+        let payload = bundlePayload(name: bundle.name, dhPub: bundle.dhPub, sigPub: bundle.sigPub, queue: bundle.inboxQueue, kemPub: bundle.kemPub)
         return sigPub.isValidSignature(sigData, for: payload) ? bundle : nil
     }
 
@@ -132,14 +170,23 @@ final class IdentityManager: ObservableObject {
         let newDH = Curve25519.KeyAgreement.PrivateKey()
         let newSig = Curve25519.Signing.PrivateKey()
         let newAlias = Self.randomAlias()
+        // ETAPP 15: the decapsulation key is identity too. Leaving it behind would let anyone holding an
+        // old invite code encapsulate to a key this device still answers with, which is precisely the
+        // link a burn is meant to cut.
+        let newKem = PostQuantumKEM.generate()
         if !ephemeral {
             Self.deleteKeychain(service: service, account: dhAccount)
             Self.deleteKeychain(service: service, account: sigAccount)
+            Self.deleteKeychain(service: service, account: kemAccount)
             Self.saveKeychain(newDH.rawRepresentation, service: service, account: dhAccount)
             Self.saveKeychain(newSig.rawRepresentation, service: service, account: sigAccount)
+            if let newKem { Self.saveKeychain(newKem.seed, service: service, account: kemAccount) }
             UserDefaults.standard.set(newAlias, forKey: nameKey)
         }
-        dhPrivateKey = newDH; sigPrivateKey = newSig; displayName = newAlias
+        // Zeroized in place: a copy would share the buffer only until it was written to, so wiping a
+        // copy would wipe the copy and leave the original sitting in memory.
+        if kemSeed != nil { kemSeed!.resetBytes(in: 0..<kemSeed!.count) }
+        dhPrivateKey = newDH; sigPrivateKey = newSig; displayName = newAlias; kemSeed = newKem?.seed
     }
 
     private static func formatDigits(_ data: Data, groups: Int) -> String {

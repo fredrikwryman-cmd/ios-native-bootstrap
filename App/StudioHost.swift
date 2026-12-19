@@ -151,6 +151,9 @@ final class StudioBridge: ObservableObject {
     }
 
     func pushIdentityState() {
+        // ETAPP 15: this runs on every contact change, which is also exactly when the noise gains or
+        // loses somewhere to go.
+        refreshCoverDestination()
         let payload: [String: Any] = [
             "event": "identityState",
             "myName": IdentityManager.shared.displayName,
@@ -337,7 +340,37 @@ final class StudioBridge: ObservableObject {
 
     private func applyTorState(_ state: TorConnectionState) {
         torStatus = state.statusText
+        // ETAPP 15: the noise stops the moment the circuit does. The transport is fail-closed, so there
+        // would be nothing to send over, and a dummy that failed to send on a schedule is itself a
+        // pattern.
+        CoverTrafficController.shared.setCircuitUp(state.isConnected)
         pushRelay(["event": "relayTransport", "connected": state.isConnected, "message": state.statusText])
+    }
+
+    /// ETAPP 15: one dummy packet. It goes to the active pairing's outgoing queue, over the same circuit
+    /// and in the same format as a real message, and the other side drops it without drawing anything.
+    /// Nothing is sent when the identity has rotated under us mid-flight, for the same reason a real
+    /// message is not: the envelope would be signed by a key the peer no longer expects.
+    func sendCoverPacket() {
+        guard let peer = ContactStore.shared.activeContact, let outbox = peer.outboxQueueId else { return }
+        let startFingerprint = IdentityManager.shared.ownFingerprint
+        Task {
+            guard IdentityManager.shared.ownFingerprint == startFingerprint else { return }
+            do {
+                let env = try CryptoEnvelopeEngine.sealCover(toQueue: outbox,
+                                                             recipientDHPubBase64: peer.dhPubBase64,
+                                                             recipientSigPubBase64: peer.sigPubBase64)
+                try await RelayClient.shared.send(env, toQueue: outbox)
+            } catch {
+                // A dummy that did not get through is not worth telling the user about: there is nothing
+                // of theirs in it and nothing for them to do.
+            }
+        }
+    }
+
+    /// Whether there is a pairing to send noise to at all.
+    func refreshCoverDestination() {
+        CoverTrafficController.shared.setHasDestination(ContactStore.shared.activeContact?.outboxQueueId != nil)
     }
 
     // ETAPP 10: one batch request drains every queue this device listens on, in random order, so the
@@ -374,7 +407,7 @@ final class StudioBridge: ObservableObject {
            let own = ContactStore.shared.pendingInviteQueue,
            let intro = try? CryptoEnvelopeEngine.open(env, fromQueue: queueId), intro.kind == "intro",
            let reply = intro.replyQueue, let announced = intro.ratchetPub {
-            if let contact = ContactStore.shared.attachIntroduction(senderDHPubBase64: intro.senderDHPub, senderSigPubBase64: intro.senderSigPub, name: intro.text, peerRatchetPubBase64: announced, replyQueue: reply, ownInbox: own) {
+            if let contact = ContactStore.shared.attachIntroduction(senderDHPubBase64: intro.senderDHPub, senderSigPubBase64: intro.senderSigPub, name: intro.text, peerRatchetPubBase64: announced, kemCiphertextBase64: intro.kemCiphertext, replyQueue: reply, ownInbox: own) {
                 pushIdentityState()
                 pushRelay(["event": "relayPaired", "senderID": contact.id, "senderName": contact.name])
                 return true
@@ -389,6 +422,10 @@ final class StudioBridge: ObservableObject {
         // rotation instead of opening its own chain.
         let inbound = ContactStore.shared.ratchetSession(for: contact.id, asPeer: contact.isSelfTest == true)
         guard let opened = try? CryptoEnvelopeEngine.open(env, fromQueue: queueId, expectedSenderSigPubBase64: contact.sigPubBase64, recipient: recipient, ratchet: inbound) else { return false }
+        // ETAPP 15: noise. Consumed and forgotten: nothing is drawn, nothing is stored, and the ratchet
+        // was never touched because a dummy is not ratcheted. Returning true marks the envelope handled,
+        // so it is not retried or reported as something the app failed to understand.
+        if opened.kind == "cover" { return true }
         if opened.kind == "text", let txt = opened.text {
             pushRelay(["event": "relayMessage", "kind": "text", "envelopeID": opened.envelopeID, "senderID": contact.id, "senderName": contact.name, "text": txt, "createdAt": opened.createdAt])
             return true
@@ -616,6 +653,9 @@ struct StudioRoot: View {
             // The veil goes up first, before anything slower runs, because the snapshot is taken as the
             // phase changes rather than after it.
             veiled = phase != .active
+            // ETAPP 15: foreground only. Noise from a backgrounded app would be a beacon saying the
+            // phone is still carrying it, which is the opposite of the point.
+            CoverTrafficController.shared.setForeground(phase == .active)
             if phase != .active { bridge.purgeAllAudio(); bridge.suspendTorTransport() } else if !lock.isLocked { bridge.startTorTransport() }
         }
         .task { if !lock.isLocked && lock.onboardingCompleted { bridge.startTorTransport() } }
@@ -639,7 +679,19 @@ struct StudioRoot: View {
     private func installSecurityHandlers() {
         guard !installedSecurityHandlers else { return }
         installedSecurityHandlers = true
+        // ETAPP 15: the controller knows nothing about relays or windows; it is handed what to send and
+        // told what is true.
+        let cover = CoverTrafficController.shared
+        cover.send = { bridge.sendCoverPacket() }
+        cover.setEnabled(ProfileStore.shared.profile.usesCoverTraffic)
+        cover.setUnlocked(!lock.isLocked)
+        cover.setForeground(true)
+        bridge.refreshCoverDestination()
+
         lock.onLock {
+            // ETAPP 15: silence first. A locked phone that keeps talking to a relay is itself a signal,
+            // and the circuit is about to go down under it anyway.
+            CoverTrafficController.shared.setUnlocked(false)
             // The DOM goes first: it is the only place a message is still readable once the cover is up.
             bridge.wipeChatDOM()
             bridge.purgeAllAudio()
@@ -647,12 +699,17 @@ struct StudioRoot: View {
             dropInbox.purge()
         }
         lock.onUnlock {
+            CoverTrafficController.shared.setUnlocked(true)
             // The lock took Tor down with it, and the transport is fail-closed, so the circuit has to
             // come back before the chat can fetch anything.
             bridge.startTorTransport()
             bridge.reloadChatAfterUnlock()
         }
         lock.onBurn {
+            // Everything a burn destroys includes the pairing the noise was going to, so the counter and
+            // the schedule go with it.
+            CoverTrafficController.shared.reset()
+            CoverTrafficController.shared.setHasDestination(false)
             bridge.wipeChatDOM()
             bridge.purgeAllAudio()
             dropInbox.purge()

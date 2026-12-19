@@ -8,6 +8,7 @@ struct SettingsView: View {
     @ObservedObject var profiles: ProfileStore = .shared
     @ObservedObject var tor: TorTransportManager = .shared
     @ObservedObject var identity: IdentityManager = .shared
+    @ObservedObject var cover: CoverTrafficController = .shared
 
     @State private var alias = ""
     @State private var changing: GestureKind?
@@ -70,6 +71,53 @@ struct SettingsView: View {
                     Text("Tor-krets")
                 } footer: {
                     Text("Ingen trafik går ut förrän kretsen är klar. Appen faller aldrig tillbaka på en direkt anslutning.")
+                }
+
+                // ETAPP 15: cover traffic. The switch is the user's; the pauses are not, and the status
+                // line says which of the two is keeping it quiet so the switch never lies about what is
+                // happening on the wire.
+                Section {
+                    Toggle(isOn: Binding(get: { profiles.profile.usesCoverTraffic },
+                                         set: { on in
+                                             profiles.setCoverTraffic(on)
+                                             cover.setEnabled(on)
+                                         })) {
+                        Text("Konstant brusflöde")
+                    }
+                    HStack {
+                        Circle().fill(cover.isRunning ? Color.green : Color.secondary.opacity(0.4)).frame(width: 9, height: 9)
+                        Text(cover.conditions.statusText).font(.subheadline)
+                        Spacer()
+                        if cover.sentCount > 0 {
+                            Text("\(cover.sentCount) attrapper").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Cover Traffic")
+                } footer: {
+                    Text("Skickar tomma attrapp-kuvert på \(CoverTraffic.wireBytes) byte var \(Int(CoverTrafficSchedule.minimum))–\(Int(CoverTrafficSchedule.maximum)):e sekund, i samma format som ett riktigt meddelande, så att en observatör inte kan se när du faktiskt skriver. Pausas direkt vid lås, bakgrundsläge och tappad krets. Kostar batteri och data.")
+                }
+
+                // ETAPP 15: what the key exchange actually is on this device, not what it would be on a
+                // newer one. Said plainly, because a security claim that is only true on some phones is
+                // worse than no claim at all.
+                Section {
+                    HStack {
+                        Image(systemName: PostQuantumKEM.isAvailable ? "lock.shield.fill" : "lock.shield")
+                            .foregroundStyle(PostQuantumKEM.isAvailable ? .green : .secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(PostQuantumKEM.isAvailable ? "X25519 + ML-KEM-768" : "Endast X25519")
+                                .font(.subheadline)
+                            Text(PostQuantumKEM.isAvailable
+                                 ? "Nya parningar kombinerar båda. Motparten måste också ha ML-KEM."
+                                 : "ML-KEM kräver iOS 26. Nya parningar blir klassiska på den här enheten.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Nyckelutbyte")
+                } footer: {
+                    Text("Hybriden skyddar mot att trafik spelas in idag och dekrypteras senare med en kvantdator. Redan parade kontakter behåller det utbyte de parades med.")
                 }
 
                 Section {

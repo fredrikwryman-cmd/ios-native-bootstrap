@@ -38,6 +38,9 @@ jobs:
 
       - name: Stealth Lock, BURN and profile tests
         run: bash scripts/test-stealth-lock.sh
+
+      - name: Cover traffic and post-quantum pairing tests
+        run: bash scripts/test-cover-and-pq.sh
       - name: StudioBridge regression tests
         run: node --test tests/studio-bridge.test.mjs
       - name: Cache verified Tor xcframework

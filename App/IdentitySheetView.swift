@@ -118,7 +118,9 @@ struct IdentitySheetView: View {
               let announce = store.ratchetAnnounceKey(for: contact.id) else { return }
         Task { @MainActor in
             do {
-                let env = try CryptoEnvelopeEngine.sealIntroduction(replyQueue: inbox, ratchetPublicBase64: announce, toQueue: outbox, recipientDHPubBase64: contact.dhPubBase64, recipientSigPubBase64: contact.sigPubBase64, sender: identity)
+                let env = try CryptoEnvelopeEngine.sealIntroduction(replyQueue: inbox, ratchetPublicBase64: announce,
+                                                                    kemCiphertextBase64: store.ratchetKemCiphertext(for: contact.id),
+                                                                    toQueue: outbox, recipientDHPubBase64: contact.dhPubBase64, recipientSigPubBase64: contact.sigPubBase64, sender: identity)
                 await RelayJitter.wait()
                 try await RelayClient.shared.send(env, toQueue: outbox)
             } catch {

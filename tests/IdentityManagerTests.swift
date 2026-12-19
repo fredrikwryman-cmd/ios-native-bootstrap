@@ -28,7 +28,8 @@ struct IdentityManagerTests {
               let swapped = IdentityManager.base64URLDecode(alice.inviteCode(inboxQueue: aliceQueue)),
               var bundle = try? JSONDecoder().decode(PublicContactBundle.self, from: swapped) else { preconditionFailure("bundle could not be re-read") }
         bundle = PublicContactBundle(v: bundle.v, name: bundle.name, dhPub: bundle.dhPub, sigPub: bundle.sigPub,
-                                     inboxQueueId: other.queueId, inboxFetchToken: other.fetchToken, sig: bundle.sig)
+                                     inboxQueueId: other.queueId, inboxFetchToken: other.fetchToken,
+                                     kemPub: bundle.kemPub, sig: bundle.sig)
         let reEncoded = IdentityManager.base64URLEncode(try JSONEncoder().encode(bundle))
         precondition(IdentityManager.verifyAndDecode(reEncoded) == nil, "bundle with a swapped queue rejected")
 

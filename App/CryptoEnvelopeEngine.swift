@@ -57,6 +57,7 @@ struct DecryptedPayload: Equatable {
     let voiceProfile: String?
     let replyQueue: RelayQueue?      // set on an introduction envelope
     let ratchetPub: String?          // ETAPP 11: set on an introduction envelope
+    let kemCiphertext: String?       // ETAPP 15: set on an introduction that carries the PQ half
     let createdAt: TimeInterval
 }
 
@@ -356,30 +357,60 @@ enum DoubleRatchet {
 
     /// The pairing's starting root. Identical on both devices: the identity-key agreement, bound to the
     /// pair's two queues in a fixed order so the result does not depend on who plays which role.
-    static func pairingRoot(identityDHPrivate: Data, peerIdentityDHPublic: Data, queueA: String, queueB: String) throws -> Data {
+    ///
+    /// ETAPP 15: when both sides could do ML-KEM, the encapsulated secret is concatenated onto the
+    /// X25519 secret and the pair becomes the HKDF's input together. Breaking one of the two leaves the
+    /// input unknown, which is the property the whole hybrid exists for. The two modes are separated in
+    /// the HKDF's own domain string, so a classical root and a hybrid root can never collide and a
+    /// stripped PQ half can never be mistaken for a pairing that never had one: the sides would simply
+    /// derive different roots and nothing would decrypt.
+    static func pairingRoot(identityDHPrivate: Data, peerIdentityDHPublic: Data, queueA: String, queueB: String, pqSecret: Data? = nil) throws -> Data {
         var secret = try agree(privateRaw: identityDHPrivate, publicRaw: peerIdentityDHPublic)
         defer { secret.resetBytes(in: 0..<secret.count) }
+        var material = secret
+        defer { material.resetBytes(in: 0..<material.count) }
+        var domain = "rabbit-ratchet-v1"
+        if let pqSecret {
+            guard pqSecret.count == PostQuantumKEM.secretBytes else { throw RatchetError.invalidKey }
+            material.append(pqSecret)
+            domain = "rabbit-ratchet-v2|pq"
+        }
         let ordered = queueA < queueB ? "\(queueA)|\(queueB)" : "\(queueB)|\(queueA)"
-        return HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: secret),
-                                      salt: Data("rabbit-ratchet-v1|pairing".utf8),
-                                      info: Data("rabbit-ratchet-v1|pairing|\(ordered)".utf8),
+        return HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: material),
+                                      salt: Data("\(domain)|pairing".utf8),
+                                      info: Data("\(domain)|pairing|\(ordered)".utf8),
                                       outputByteCount: 32).withUnsafeBytes { Data($0) }
     }
 
     /// The side that scans the QR code. It already knows the sharer's identity key from the bundle and
     /// uses it as the sharer's first ratchet key, generates its own, and takes send step 1 straight
     /// away so both devices stand at a known point before the first message.
-    /// Returns the state and the ratchet public key to publish in the introduction.
+    /// Returns the state, the ratchet public key to publish in the introduction, and the post-quantum
+    /// ciphertext to publish alongside it when there was an encapsulation key to use.
+    ///
+    /// ETAPP 15: the PQ half is attempted whenever the bundle carried a key and this device has ML-KEM.
+    /// If either is missing the pairing is classical, and the introduction then carries no ciphertext,
+    /// which is how the other side learns the same thing without a negotiation anyone could tamper with.
+    /// A key that is present but unusable is an error rather than a quiet fallback.
     static func initiate(identityDHPrivate: Data, localSigPub: String,
                          peerIdentityDHPublic: Data, peerSigPub: String,
-                         sendQueueId: String, recvQueueId: String) throws -> (state: RatchetState, announce: String) {
+                         peerKemPublic: Data? = nil,
+                         sendQueueId: String, recvQueueId: String) throws -> (state: RatchetState, announce: String, kemCiphertext: String?) {
         let mine = Curve25519.KeyAgreement.PrivateKey()
         let next = Curve25519.KeyAgreement.PrivateKey()
+        var pqSecret: Data? = nil
+        var kemCiphertext: String? = nil
+        if let peerKemPublic, PostQuantumKEM.isAvailable {
+            let encapsulated = try PostQuantumKEM.encapsulate(toPublicKey: peerKemPublic)
+            pqSecret = encapsulated.secret
+            kemCiphertext = encapsulated.ciphertext.base64EncodedString()
+        }
+        defer { if pqSecret != nil { pqSecret!.resetBytes(in: 0..<pqSecret!.count) } }
         var state = RatchetState(
             myCurrentDHPrivate: mine.rawRepresentation, myNextDHPrivate: next.rawRepresentation,
             peerCurrentDHPublic: peerIdentityDHPublic,
             rootChainKey: try pairingRoot(identityDHPrivate: identityDHPrivate, peerIdentityDHPublic: peerIdentityDHPublic,
-                                          queueA: sendQueueId, queueB: recvQueueId),
+                                          queueA: sendQueueId, queueB: recvQueueId, pqSecret: pqSecret),
             sendChainKey: nil, recvChainKey: nil, sendCount: 0, recvCount: 0, previousSendCount: 0,
             sendQueueId: sendQueueId, recvQueueId: recvQueueId, localSigPub: localSigPub, peerSigPub: peerSigPub)
         var dh = try agree(privateRaw: state.myCurrentDHPrivate, publicRaw: state.peerCurrentDHPublic)
@@ -388,22 +419,34 @@ enum DoubleRatchet {
         state.rootChainKey.resetBytes(in: 0..<state.rootChainKey.count)
         state.rootChainKey = step.root
         state.sendChainKey = step.chain
-        return (state, mine.publicKey.rawRepresentation.base64EncodedString())
+        return (state, mine.publicKey.rawRepresentation.base64EncodedString(), kemCiphertext)
     }
 
     /// The side that shared the QR code, once the introduction has told it which key the other side
     /// chose. It replays recv step 1 against its own identity key, then rotates that key out and takes
     /// send step 2, which is what lets it answer immediately.
+    ///
+    /// ETAPP 15: a ciphertext in the introduction means the scanner used this device's encapsulation
+    /// key, so the same secret is recovered here with the seed that key grew from. Decapsulation that
+    /// fails throws: a pairing that was meant to be hybrid is abandoned rather than completed as a
+    /// classical one, because completing it would be a downgrade carried out on an attacker's behalf.
     static func respond(identityDHPrivate: Data, localSigPub: String,
                         peerIdentityDHPublic: Data, peerSigPub: String,
                         peerRatchetPublic: Data,
+                        kemCiphertext: Data? = nil, kemSeed: Data? = nil,
                         sendQueueId: String, recvQueueId: String) throws -> RatchetState {
         let next = Curve25519.KeyAgreement.PrivateKey()
+        var pqSecret: Data? = nil
+        if let kemCiphertext {
+            guard let kemSeed else { throw PostQuantumKEM.KEMError.decapsulationFailed }
+            pqSecret = try PostQuantumKEM.decapsulate(kemCiphertext, seed: kemSeed)
+        }
+        defer { if pqSecret != nil { pqSecret!.resetBytes(in: 0..<pqSecret!.count) } }
         var state = RatchetState(
             myCurrentDHPrivate: identityDHPrivate, myNextDHPrivate: next.rawRepresentation,
             peerCurrentDHPublic: peerRatchetPublic,
             rootChainKey: try pairingRoot(identityDHPrivate: identityDHPrivate, peerIdentityDHPublic: peerIdentityDHPublic,
-                                          queueA: sendQueueId, queueB: recvQueueId),
+                                          queueA: sendQueueId, queueB: recvQueueId, pqSecret: pqSecret),
             sendChainKey: nil, recvChainKey: nil, sendCount: 0, recvCount: 0, previousSendCount: 0,
             sendQueueId: sendQueueId, recvQueueId: recvQueueId, localSigPub: localSigPub, peerSigPub: peerSigPub)
 
@@ -522,6 +565,8 @@ final class CryptoEnvelopeEngine {
         let replyQueueId: String?
         let replyFetchToken: String?
         let ratchetPub: String?
+        // ETAPP 15: only an introduction carries this, and only when both sides can do ML-KEM.
+        let kemCiphertext: String?
     }
     // ETAPP 11: `ratchet` is absent only on an introduction. Every other envelope carries one, and the
     // signature covers it, so the format cannot be downgraded to the unratcheted Etapp 10 shape.
@@ -531,14 +576,14 @@ final class CryptoEnvelopeEngine {
     }
 
     static func sealText(_ text: String, toQueue queueId: String, recipientDHPubBase64: String, recipientSigPubBase64: String, sender: IdentityManager = .shared, ratchet: RatchetSession?) throws -> EncryptedEnvelope {
-        let inner = InnerMessage(kind: "text", text: text, pcm16Base64: nil, sampleRate: nil, voiceProfile: nil, replyQueueId: nil, replyFetchToken: nil, ratchetPub: nil)
+        let inner = InnerMessage(kind: "text", text: text, pcm16Base64: nil, sampleRate: nil, voiceProfile: nil, replyQueueId: nil, replyFetchToken: nil, ratchetPub: nil, kemCiphertext: nil)
         return try seal(inner: inner, kind: "text", toQueue: queueId, recipientDHPubBase64: recipientDHPubBase64, recipientSigPubBase64: recipientSigPubBase64, sender: sender, ratchet: ratchet)
     }
 
     // ETAPP 14: a system notice travels as an ordinary text envelope, exactly like an introduction, so
     // the relay cannot tell a notice from a message, and it is ratcheted like everything else.
     static func sealSystem(_ notice: SystemNotice, toQueue queueId: String, recipientDHPubBase64: String, recipientSigPubBase64: String, sender: IdentityManager = .shared, ratchet: RatchetSession?) throws -> EncryptedEnvelope {
-        let inner = InnerMessage(kind: "system", text: notice.rawValue, pcm16Base64: nil, sampleRate: nil, voiceProfile: nil, replyQueueId: nil, replyFetchToken: nil, ratchetPub: nil)
+        let inner = InnerMessage(kind: "system", text: notice.rawValue, pcm16Base64: nil, sampleRate: nil, voiceProfile: nil, replyQueueId: nil, replyFetchToken: nil, ratchetPub: nil, kemCiphertext: nil)
         return try seal(inner: inner, kind: "text", toQueue: queueId, recipientDHPubBase64: recipientDHPubBase64, recipientSigPubBase64: recipientSigPubBase64, sender: sender, ratchet: ratchet)
     }
 
@@ -547,9 +592,22 @@ final class CryptoEnvelopeEngine {
     // ETAPP 11: the introduction also publishes the ratchet key the scanner chose, which is what lets the
     // sharer replay the same first ratchet step. It is the one envelope that is not itself ratcheted:
     // nothing of the conversation is in it yet, and there is no shared chain to encrypt it under.
-    static func sealIntroduction(replyQueue: RelayQueue, ratchetPublicBase64: String, toQueue queueId: String, recipientDHPubBase64: String, recipientSigPubBase64: String, sender: IdentityManager = .shared) throws -> EncryptedEnvelope {
+    /// ETAPP 15: the introduction is also where the post-quantum ciphertext travels, when the scanner
+    /// had an encapsulation key to work with. Its presence is what tells the sharer which root to derive,
+    /// so the two sides never have to negotiate the mode in the clear.
+    static func sealIntroduction(replyQueue: RelayQueue, ratchetPublicBase64: String, kemCiphertextBase64: String? = nil, toQueue queueId: String, recipientDHPubBase64: String, recipientSigPubBase64: String, sender: IdentityManager = .shared) throws -> EncryptedEnvelope {
         // text carries the sender's display name, so the other side can show a name instead of a placeholder.
-        let inner = InnerMessage(kind: "intro", text: sender.displayName, pcm16Base64: nil, sampleRate: nil, voiceProfile: nil, replyQueueId: replyQueue.queueId, replyFetchToken: replyQueue.fetchToken, ratchetPub: ratchetPublicBase64)
+        let inner = InnerMessage(kind: "intro", text: sender.displayName, pcm16Base64: nil, sampleRate: nil, voiceProfile: nil, replyQueueId: replyQueue.queueId, replyFetchToken: replyQueue.fetchToken, ratchetPub: ratchetPublicBase64, kemCiphertext: kemCiphertextBase64)
+        return try seal(inner: inner, kind: "text", toQueue: queueId, recipientDHPubBase64: recipientDHPubBase64, recipientSigPubBase64: recipientSigPubBase64, sender: sender, ratchet: nil)
+    }
+
+    /// ETAPP 15: a dummy envelope. It looks like every other envelope the relay ever sees: outer kind
+    /// "text", the same signed header, the same smallest padding bucket. It is deliberately not
+    /// ratcheted, because noise must not move the conversation's key material: a dummy that consumed a
+    /// ratchet step would let an observer who can count packets infer how much of the chain was spent on
+    /// nothing, and would make the state a function of how long the app sat idle.
+    static func sealCover(toQueue queueId: String, recipientDHPubBase64: String, recipientSigPubBase64: String, sender: IdentityManager = .shared) throws -> EncryptedEnvelope {
+        let inner = InnerMessage(kind: "cover", text: CoverTraffic.marker, pcm16Base64: nil, sampleRate: nil, voiceProfile: nil, replyQueueId: nil, replyFetchToken: nil, ratchetPub: nil, kemCiphertext: nil)
         return try seal(inner: inner, kind: "text", toQueue: queueId, recipientDHPubBase64: recipientDHPubBase64, recipientSigPubBase64: recipientSigPubBase64, sender: sender, ratchet: nil)
     }
 
@@ -561,7 +619,7 @@ final class CryptoEnvelopeEngine {
             var intVal = Int16(clamped * 32767.0).littleEndian
             withUnsafeBytes(of: &intVal) { pcm16.append(contentsOf: $0) }
         }
-        let inner = InnerMessage(kind: "voice", text: nil, pcm16Base64: pcm16.base64EncodedString(), sampleRate: sampleRate, voiceProfile: profile, replyQueueId: nil, replyFetchToken: nil, ratchetPub: nil)
+        let inner = InnerMessage(kind: "voice", text: nil, pcm16Base64: pcm16.base64EncodedString(), sampleRate: sampleRate, voiceProfile: profile, replyQueueId: nil, replyFetchToken: nil, ratchetPub: nil, kemCiphertext: nil)
         pcm16.resetBytes(in: 0..<pcm16.count)
         return try seal(inner: inner, kind: "voice", toQueue: queueId, recipientDHPubBase64: recipientDHPubBase64, recipientSigPubBase64: recipientSigPubBase64, sender: sender, ratchet: ratchet)
     }
@@ -685,27 +743,39 @@ final class CryptoEnvelopeEngine {
         let inner = try JSONDecoder().decode(InnerMessage.self, from: plain)
         // Only an introduction may arrive without a ratchet header. Everything else has to be ratcheted,
         // so a stripped header cannot downgrade a conversation back to the Etapp 10 format.
-        guard signed.ratchet != nil || inner.kind == "intro" else { throw EnvelopeError.invalidPayload }
+        // ETAPP 15: a dummy is the other unratcheted envelope, on purpose, and says nothing but its own
+        // fixed token.
+        guard signed.ratchet != nil || inner.kind == "intro" || inner.kind == "cover" else { throw EnvelopeError.invalidPayload }
         let result: DecryptedPayload
         switch inner.kind {
         case "text":
             guard let txt = inner.text else { throw EnvelopeError.invalidPayload }
-            result = DecryptedPayload(envelopeID: envelope.envelopeID, kind: "text", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: txt, audioSamples: nil, sampleRate: nil, voiceProfile: nil, replyQueue: nil, ratchetPub: nil, createdAt: envelope.createdAt)
+            result = DecryptedPayload(envelopeID: envelope.envelopeID, kind: "text", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: txt, audioSamples: nil, sampleRate: nil, voiceProfile: nil, replyQueue: nil, ratchetPub: nil, kemCiphertext: nil, createdAt: envelope.createdAt)
         case "intro":
             guard let qid = inner.replyQueueId, let tok = inner.replyFetchToken,
                   let announced = inner.ratchetPub, Data(base64Encoded: announced)?.count == 32 else { throw EnvelopeError.invalidPayload }
+            // ETAPP 15: present or absent, never half there. A ciphertext of the wrong length is refused
+            // rather than passed on as absent, because treating it as absent is a downgrade and the field
+            // is inside the signature: whoever sent it meant to send exactly this.
+            if let kem = inner.kemCiphertext { guard PostQuantumKEM.ciphertextData(fromBase64: kem) != nil else { throw EnvelopeError.invalidPayload } }
             let queue = RelayQueue(queueId: qid, fetchToken: tok)
             guard queue.isConsistent else { throw EnvelopeError.invalidPayload }
-            result = DecryptedPayload(envelopeID: envelope.envelopeID, kind: "intro", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: inner.text, audioSamples: nil, sampleRate: nil, voiceProfile: nil, replyQueue: queue, ratchetPub: announced, createdAt: envelope.createdAt)
+            result = DecryptedPayload(envelopeID: envelope.envelopeID, kind: "intro", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: inner.text, audioSamples: nil, sampleRate: nil, voiceProfile: nil, replyQueue: queue, ratchetPub: announced, kemCiphertext: inner.kemCiphertext, createdAt: envelope.createdAt)
         case "system":
             // Anything that is not in the list is refused outright rather than shown as unknown.
             guard let raw = inner.text, SystemNotice(rawValue: raw) != nil else { throw EnvelopeError.invalidPayload }
-            result = DecryptedPayload(envelopeID: envelope.envelopeID, kind: "system", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: raw, audioSamples: nil, sampleRate: nil, voiceProfile: nil, replyQueue: nil, ratchetPub: nil, createdAt: envelope.createdAt)
+            result = DecryptedPayload(envelopeID: envelope.envelopeID, kind: "system", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: raw, audioSamples: nil, sampleRate: nil, voiceProfile: nil, replyQueue: nil, ratchetPub: nil, kemCiphertext: nil, createdAt: envelope.createdAt)
+        case "cover":
+            // Noise, and nothing else may hide in it: a dummy whose payload is not exactly the token is
+            // treated as a malformed envelope rather than silently swallowed.
+            guard inner.text == CoverTraffic.marker, inner.pcm16Base64 == nil, inner.replyQueueId == nil,
+                  inner.ratchetPub == nil, inner.kemCiphertext == nil else { throw EnvelopeError.invalidPayload }
+            result = DecryptedPayload(envelopeID: envelope.envelopeID, kind: "cover", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: nil, audioSamples: nil, sampleRate: nil, voiceProfile: nil, replyQueue: nil, ratchetPub: nil, kemCiphertext: nil, createdAt: envelope.createdAt)
         case "voice":
             guard let b64 = inner.pcm16Base64, let pcmData = Data(base64Encoded: b64), pcmData.count % 2 == 0, let rate = inner.sampleRate else { throw EnvelopeError.invalidPayload }
             var floats: [Float] = []; floats.reserveCapacity(pcmData.count / 2)
             pcmData.withUnsafeBytes { rawBuf in let ptr = rawBuf.bindMemory(to: Int16.self); for i in 0..<ptr.count { floats.append(Float(Int16(littleEndian: ptr[i])) / 32767.0) } }
-            result = DecryptedPayload(envelopeID: envelope.envelopeID, kind: "voice", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: nil, audioSamples: floats, sampleRate: rate, voiceProfile: inner.voiceProfile ?? "dimma", replyQueue: nil, ratchetPub: nil, createdAt: envelope.createdAt)
+            result = DecryptedPayload(envelopeID: envelope.envelopeID, kind: "voice", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: nil, audioSamples: floats, sampleRate: rate, voiceProfile: inner.voiceProfile ?? "dimma", replyQueue: nil, ratchetPub: nil, kemCiphertext: nil, createdAt: envelope.createdAt)
         default: throw EnvelopeError.invalidPayload
         }
         if let next = advancedState, let session = ratchet { session.commit(next) }

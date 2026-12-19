@@ -111,13 +111,21 @@ struct Profile: Codable, Equatable {
     var showsOnlineStatus: Bool
     var defaultBurn: BurnAfterReading
     var dropCode: String
+    /// ETAPP 15: the user's own switch for cover traffic. Off by default: it keeps the radio and the
+    /// relay busy around the clock, which costs battery and data, so it is theirs to turn on. Optional
+    /// so a profile stored before Etapp 15 still decodes instead of being thrown away and replaced with
+    /// a fresh one, which would silently take the user's alias and avatar with it.
+    var coverTraffic: Bool?
+
+    var usesCoverTraffic: Bool { coverTraffic ?? false }
 
     static func fresh() -> Profile {
         Profile(alias: "",
                 avatar: .builtIn(BuiltInAvatars.randomIndex()),
                 showsOnlineStatus: false,
                 defaultBurn: .fiveMinutes,
-                dropCode: DropCode.generate())
+                dropCode: DropCode.generate(),
+                coverTraffic: false)
     }
 }
 
@@ -180,6 +188,7 @@ final class ProfileStore: ObservableObject {
 
     func setAvatar(_ choice: AvatarChoice) { profile.avatar = choice; persist() }
     func setShowsOnlineStatus(_ on: Bool) { profile.showsOnlineStatus = on; persist() }
+    func setCoverTraffic(_ on: Bool) { profile.coverTraffic = on; persist() }
     func setDefaultBurn(_ burn: BurnAfterReading) { profile.defaultBurn = burn; persist() }
 
     func rollDropCode() {

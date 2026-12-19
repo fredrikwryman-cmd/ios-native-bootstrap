@@ -3,8 +3,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-const swift = readFileSync('App/StudioHost.swift', 'utf8');
-const html = readFileSync('App/Studio/index.html', 'utf8');
+const swift = readFileSync('App/StudioHost.swift', 'utf8').replace(/\r\n/g, '\n');
+// Normaliserade radslut: filen checkas ut med CRLF pa Windows, och blocken nedan klipps ut pa
+// radslut. Pa runnern ar den LF. Testet ska mata koden, inte utcheckningens radslut.
+const html = readFileSync('App/Studio/index.html', 'utf8').replace(/\r\n/g, '\n');
 for (const required of [
   'note.generation &+= 1', '!note.inFlight, !note.terminal',
   'current.generation == generation', 'current.inFlight, !current.terminal',

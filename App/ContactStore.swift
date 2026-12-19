@@ -24,6 +24,14 @@ struct TrustedContact: Codable, Identifiable, Equatable {
     /// Seconds before a message from this contact burns itself. nil means the profile's own default,
     /// which is what every contact added before Etapp 13 decodes to.
     var burnAfterReadingSeconds: Int?
+    /// ETAPP 15: the post-quantum ciphertext this side produced when the pairing was set up, kept so a
+    /// retried introduction carries the same one. The secret it encapsulates is already folded into the
+    /// root; resending a *different* ciphertext would give the other side a different root. nil means
+    /// the pairing is classical, which is what every contact from before Etapp 15 decodes to.
+    var kemCiphertextBase64: String?
+    /// ETAPP 15: whether the pairing's root actually carries a post-quantum secret. Shown to the user,
+    /// so "hybrid" is never claimed for a pairing that only got the classical half.
+    var isPostQuantum: Bool { kemCiphertextBase64 != nil }
 
     var inboxQueue: RelayQueue? {
         guard let id = inboxQueueId, let token = inboxFetchToken else { return nil }
@@ -80,6 +88,12 @@ final class ContactStore: ObservableObject {
         return try? DoubleRatchet.publicKeyBase64(ofPrivate: state.myCurrentDHPrivate)
     }
 
+    /// ETAPP 15: the ciphertext to publish alongside that key, for the same reason: a retried
+    /// introduction has to carry the one the root was actually derived from.
+    func ratchetKemCiphertext(for contactID: String) -> String? {
+        contacts.first(where: { $0.id == contactID })?.kemCiphertextBase64
+    }
+
     private func destroyRatchets(for contactID: String) {
         ratchetSession(for: contactID).destroy()
         ratchetSession(for: contactID, asPeer: true).destroy()
@@ -111,7 +125,7 @@ final class ContactStore: ObservableObject {
     /// The sharer's side of a QR pairing: an introduction arrived on the queue we handed out, telling us
     /// who scanned it and which queue to answer on.
     @discardableResult
-    func attachIntroduction(senderDHPubBase64: String, senderSigPubBase64: String, name: String?, peerRatchetPubBase64: String, replyQueue: RelayQueue, ownInbox: RelayQueue, identity: IdentityManager = .shared) -> TrustedContact? {
+    func attachIntroduction(senderDHPubBase64: String, senderSigPubBase64: String, name: String?, peerRatchetPubBase64: String, kemCiphertextBase64: String? = nil, replyQueue: RelayQueue, ownInbox: RelayQueue, identity: IdentityManager = .shared) -> TrustedContact? {
         guard let peerDH = Data(base64Encoded: senderDHPubBase64), peerDH.count == 32,
               let peerSig = Data(base64Encoded: senderSigPubBase64), peerSig.count == 32,
               let peerRatchet = Data(base64Encoded: peerRatchetPubBase64), peerRatchet.count == 32,
@@ -119,11 +133,18 @@ final class ContactStore: ObservableObject {
               peerDH != identity.dhPrivateKey.publicKey.rawRepresentation else { return nil }
         // ETAPP 11: replay the first ratchet step the scanner already took, then rotate our own key and
         // open a sending chain, so this side can answer without waiting for another round trip.
+        // ETAPP 15: a ciphertext in the introduction means the scanner used this device's encapsulation
+        // key, so the same post-quantum secret is recovered here and folded into the pairing root. If it
+        // cannot be recovered the pairing fails rather than falling back to a classical root: a silent
+        // fallback is a downgrade, and a downgrade is what an attacker rewriting introductions wants.
+        let kemCiphertext = PostQuantumKEM.ciphertextData(fromBase64: kemCiphertextBase64)
+        guard kemCiphertextBase64 == nil || kemCiphertext != nil else { return nil }
         guard let state = try? DoubleRatchet.respond(
                 identityDHPrivate: identity.dhPrivateKey.rawRepresentation,
                 localSigPub: identity.sigPrivateKey.publicKey.rawRepresentation.base64EncodedString(),
                 peerIdentityDHPublic: peerDH, peerSigPub: senderSigPubBase64,
                 peerRatchetPublic: peerRatchet,
+                kemCiphertext: kemCiphertext, kemSeed: identity.kemSeed,
                 sendQueueId: replyQueue.queueId, recvQueueId: ownInbox.queueId) else { return nil }
         let localID = IdentityManager.deriveRecipientID(dhPubData: peerDH, sigPubData: peerSig)
         let shown = (name?.isEmpty == false) ? name! : "Okänd kontakt"
@@ -133,12 +154,13 @@ final class ContactStore: ObservableObject {
             contacts[idx].inboxFetchToken = ownInbox.fetchToken
             contacts[idx].outboxQueueId = replyQueue.queueId
             contacts[idx].outboxFetchToken = replyQueue.fetchToken
+            contacts[idx].kemCiphertextBase64 = kemCiphertextBase64
         } else {
             contacts.insert(TrustedContact(id: localID, name: shown, dhPubBase64: senderDHPubBase64, sigPubBase64: senderSigPubBase64,
                                            safetyNumber: identity.safetyNumber(with: peerDH), verified: false, addedAt: Date(),
                                            inboxQueueId: ownInbox.queueId, inboxFetchToken: ownInbox.fetchToken,
                                            outboxQueueId: replyQueue.queueId, outboxFetchToken: replyQueue.fetchToken,
-                                           isSelfTest: false), at: 0)
+                                           isSelfTest: false, kemCiphertextBase64: kemCiphertextBase64), at: 0)
         }
         destroyRatchets(for: localID)
         ratchetSession(for: localID).commit(state)
@@ -174,10 +196,15 @@ final class ContactStore: ObservableObject {
         // ETAPP 11: this side scanned the code, so it takes the first ratchet step and publishes the key
         // it chose in the introduction. Both halves are derived before anything is written, so a failure
         // here leaves an existing pairing and its ratchet exactly as they were.
+        // ETAPP 15: the bundle's encapsulation key, when it had one and this device can use it. The
+        // ciphertext that comes back is published in the introduction, which is the only thing that tells
+        // the other side to derive the hybrid root.
+        let peerKem = PostQuantumKEM.publicKeyData(fromBase64: bundle.kemPub)
         guard let initiated = try? DoubleRatchet.initiate(
                 identityDHPrivate: identity.dhPrivateKey.rawRepresentation,
                 localSigPub: identity.sigPrivateKey.publicKey.rawRepresentation.base64EncodedString(),
                 peerIdentityDHPublic: peerDH, peerSigPub: bundle.sigPub,
+                peerKemPublic: peerKem,
                 sendQueueId: outbox.queueId, recvQueueId: inbox.queueId) else {
             return .failure(NSError(domain: "ContactStore", code: 5, userInfo: [NSLocalizedDescriptionKey: "Nyckelkedjan för kontakten kunde inte skapas."]))
         }
@@ -195,6 +222,8 @@ final class ContactStore: ObservableObject {
                     peerIdentityDHPublic: identity.dhPrivateKey.publicKey.rawRepresentation,
                     peerSigPub: identity.sigPrivateKey.publicKey.rawRepresentation.base64EncodedString(),
                     peerRatchetPublic: announced,
+                    kemCiphertext: PostQuantumKEM.ciphertextData(fromBase64: initiated.kemCiphertext),
+                    kemSeed: peer.kemSeed,
                     sendQueueId: inbox.queueId, recvQueueId: outbox.queueId) else {
                 return .failure(NSError(domain: "ContactStore", code: 6, userInfo: [NSLocalizedDescriptionKey: "Självtest-kontaktens nyckelkedja kunde inte skapas."]))
             }
@@ -212,12 +241,13 @@ final class ContactStore: ObservableObject {
             contacts[idx].outboxQueueId = outbox.queueId
             contacts[idx].outboxFetchToken = outbox.fetchToken
             contacts[idx].isSelfTest = loopback
+            contacts[idx].kemCiphertextBase64 = initiated.kemCiphertext
         } else {
             contacts.insert(TrustedContact(id: idHash, name: bundle.name, dhPubBase64: bundle.dhPub, sigPubBase64: bundle.sigPub,
                                            safetyNumber: identity.safetyNumber(with: peerDH), verified: false, addedAt: Date(),
                                            inboxQueueId: inbox.queueId, inboxFetchToken: inbox.fetchToken,
                                            outboxQueueId: outbox.queueId, outboxFetchToken: outbox.fetchToken,
-                                           isSelfTest: loopback), at: 0)
+                                           isSelfTest: loopback, kemCiphertextBase64: initiated.kemCiphertext), at: 0)
         }
         selectedContactID = idHash
         save()

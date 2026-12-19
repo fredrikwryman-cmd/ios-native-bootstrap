@@ -66,6 +66,16 @@ struct ContactCardView: View {
                     .font(.system(.footnote, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .center)
+                // ETAPP 15: what this particular pairing actually got. Per contact, because it depends on
+                // what both telephones could do on the day they were paired, and claiming the hybrid on a
+                // pairing that only got the classical half would be worse than saying nothing.
+                HStack(spacing: 6) {
+                    Image(systemName: contact.isPostQuantum ? "checkmark.shield.fill" : "shield")
+                        .foregroundStyle(contact.isPostQuantum ? .green : .secondary)
+                    Text(contact.isPostQuantum ? "Nyckelutbyte: X25519 + ML-KEM-768" : "Nyckelutbyte: X25519")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
             } header: {
                 Text("Säkerhetsnummer")
             } footer: {

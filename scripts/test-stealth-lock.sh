@@ -7,6 +7,8 @@ trap 'rm -rf "$tmp"' EXIT
 # Keychain och UIKit finns inte i ett kommandoradsbygge, darfor kors lasets lagring mot
 # InMemoryStealthStore och harstrukturen bakom knappen testas som ren aritmetik.
 xcrun --sdk macosx swiftc -parse-as-library \
+  App/PostQuantum.swift \
+  App/CoverTraffic.swift \
   App/IdentityManager.swift \
   App/CryptoEnvelopeEngine.swift \
   App/StealthLock.swift \
