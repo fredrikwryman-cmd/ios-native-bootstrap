@@ -232,6 +232,24 @@ struct GestureEnrollment: Codable, Equatable {
 /// synchronously, so the cover is up on the very next frame, and only then does the lock write to the
 /// Keychain and tell the rest of the app to empty its buffers. Persisting first would put a Keychain
 /// round trip between the press and the cover.
+enum PatternFlashTimeline {
+    static let delay: TimeInterval = 1.5
+    static let fadeDuration: TimeInterval = 1.0
+    static let totalDuration: TimeInterval = delay + fadeDuration
+
+    static func opacity(elapsed: TimeInterval) -> Double {
+        guard elapsed >= delay, elapsed < totalDuration else { return 0.0 }
+        if elapsed == delay { return 1.0 }
+        let progress = min(max((elapsed - delay) / fadeDuration, 0.0), 1.0)
+        let remaining = 1.0 - progress
+        return remaining * remaining * remaining
+    }
+
+    static func isActive(elapsed: TimeInterval) -> Bool {
+        elapsed >= 0.0 && elapsed < totalDuration
+    }
+}
+
 final class StealthLock: ObservableObject {
     enum Account {
         static let locked = "locked"
@@ -250,6 +268,7 @@ final class StealthLock: ObservableObject {
     static let shared = StealthLock(store: KeychainStealthStore())
 
     private let store: SecureKeyValueStore
+    private let uptimeProvider: () -> TimeInterval
     private var burnHandlers: [() -> Void] = []
     private var lockHandlers: [() -> Void] = []
     private var unlockHandlers: [() -> Void] = []
@@ -263,9 +282,12 @@ final class StealthLock: ObservableObject {
     /// on a 3 x 3 pad, so leaving the app sealed behind it would be a lock with no key. The app opens and
     /// asks for a new gesture instead, and says so rather than quietly dropping the old one.
     @Published private(set) var needsGestureReenrollment = false
+    @Published private(set) var lockSessionID: UUID?
+    @Published private(set) var lockSessionStartedAt: TimeInterval?
 
-    init(store: SecureKeyValueStore) {
+    init(store: SecureKeyValueStore, uptimeProvider: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.store = store
+        self.uptimeProvider = uptimeProvider
         self.onboardingCompleted = store.read(Account.onboarded) == Data([1])
         let stored: GestureEnrollment? = store.read(Account.enrollment).flatMap {
             try? JSONDecoder().decode(GestureEnrollment.self, from: $0)
@@ -276,6 +298,10 @@ final class StealthLock: ObservableObject {
         // A stale gesture cannot open anything, so the app must not start sealed behind it.
         self.isLocked = stale ? false : (store.read(Account.locked) == Data([1]))
         if stale { store.remove(Account.locked) }
+        if self.isLocked {
+            self.lockSessionID = UUID()
+            self.lockSessionStartedAt = uptimeProvider()
+        }
     }
 
     /// Called once the user has drawn a gesture on the new pad.
@@ -293,6 +319,20 @@ final class StealthLock: ObservableObject {
     /// back up here: the Tor circuit and the chat the DOM wipe emptied.
     func onUnlock(_ handler: @escaping () -> Void) { unlockHandlers.append(handler) }
 
+    func currentUptime() -> TimeInterval {
+        uptimeProvider()
+    }
+
+    func patternFlashOpacity(at uptime: TimeInterval) -> Double {
+        guard isLocked, lockSessionID != nil, let startedAt = lockSessionStartedAt else { return 0.0 }
+        return PatternFlashTimeline.opacity(elapsed: uptime - startedAt)
+    }
+
+    func isPatternFlashActive(at uptime: TimeInterval) -> Bool {
+        guard isLocked, lockSessionID != nil, let startedAt = lockSessionStartedAt else { return false }
+        return PatternFlashTimeline.isActive(elapsed: uptime - startedAt)
+    }
+
     // MARK: Locking
 
     /// ETAPP 16: opens the lock without a gesture. Does nothing at all when the switch is off, so the
@@ -308,6 +348,8 @@ final class StealthLock: ObservableObject {
         guard !isLocked else { return }
         isLocked = true
         failedAttempts = 0
+        lockSessionID = UUID()
+        lockSessionStartedAt = uptimeProvider()
         store.write(Data([1]), account: Account.locked)
         lockHandlers.forEach { $0() }
     }
@@ -316,6 +358,8 @@ final class StealthLock: ObservableObject {
         let wasLocked = isLocked
         isLocked = false
         failedAttempts = 0
+        lockSessionID = nil
+        lockSessionStartedAt = nil
         store.remove(Account.locked)
         // Only when something was actually sealed. Opening an app that was never locked must not
         // trigger a reload of a chat nobody closed.
@@ -442,6 +486,8 @@ final class StealthLock: ObservableObject {
         onboardingCompleted = false
         isLocked = false
         failedAttempts = 0
+        lockSessionID = nil
+        lockSessionStartedAt = nil
         // Det finns inget gammalt mönster kvar att varna om när allt är borta.
         needsGestureReenrollment = false
         burnHandlers.forEach { $0() }

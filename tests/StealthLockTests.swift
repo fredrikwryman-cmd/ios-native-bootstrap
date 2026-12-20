@@ -973,6 +973,456 @@ struct StealthLockTests {
         precondition(GesturePadPhysics.acceptedHoldDuration > GesturePadPhysics.popDelay(forPoint: 4),
                      "FAIL: alla punkter ska hinna poppa innan rutan tomms")
 
+        precondition(PatternFlashTimeline.delay == 1.5, "FAIL: delay")
+        precondition(PatternFlashTimeline.fadeDuration == 1.0, "FAIL: fade")
+        precondition(PatternFlashTimeline.opacity(elapsed: 0.0) == 0.0, "FAIL: at 0s")
+        precondition(PatternFlashTimeline.opacity(elapsed: 1.499) == 0.0, "FAIL: before 1.5s")
+        precondition(PatternFlashTimeline.opacity(elapsed: 1.5) == 1.0, "FAIL: at 1.5s")
+        precondition(abs(PatternFlashTimeline.opacity(elapsed: 2.0) - 0.125).isLess(than: 0.0001), "FAIL: at 2.0s")
+        precondition(PatternFlashTimeline.opacity(elapsed: 2.5) == 0.0, "FAIL: at 2.5s")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
+        var fakeUptime: TimeInterval = 100.0
+        let flashStore = InMemoryStealthStore()
+        let flashLock = StealthLock(store: flashStore, uptimeProvider: { fakeUptime })
+        precondition(flashLock.enroll(unlock: topRow(), duress: leftColumn()), "FAIL: enroll")
+        flashLock.completeOnboarding()
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlocked no session")
+        flashLock.lock()
+        let s1 = flashLock.lockSessionID
+        precondition(s1 != nil, "FAIL: lock creates session")
+        precondition(flashLock.patternFlashOpacity(at: 101.5) == 1.0, "FAIL: flash at 1.5s")
+        precondition(flashLock.patternFlashOpacity(at: 102.5) == 0.0, "FAIL: hidden at 2.5s")
+        fakeUptime = 105.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID == s1, "FAIL: redundant lock same session")
+        _ = flashLock.attempt(wrong)
+        precondition(flashLock.lockSessionID == s1, "FAIL: wrong attempt keeps session")
+        precondition(flashLock.attempt(topRow()) == .opened, "FAIL: unlock opens")
+        precondition(flashLock.lockSessionID == nil, "FAIL: unlock clears session")
+        fakeUptime = 200.0
+        flashLock.lock()
+        precondition(flashLock.lockSessionID != nil, "FAIL: second lock creates session")
+        precondition(flashLock.lockSessionID != s1, "FAIL: second lock distinct session")
+        let relaunchedFlash = StealthLock(store: flashStore, uptimeProvider: { 300.0 })
+        precondition(relaunchedFlash.isLocked, "FAIL: relaunch locked")
+        precondition(relaunchedFlash.patternFlashOpacity(at: 301.5) == 1.0, "FAIL: relaunch flashes")
+
         print("PASS: gesture grid and stretched secrets, lock that survives a relaunch, silent duress burn, "
             + "lock and unlock handler order, burn-after-reading policy and clock, "
             + "five-second hold with cancel window, profile defaults and wipe, drop code and sealed drops, "

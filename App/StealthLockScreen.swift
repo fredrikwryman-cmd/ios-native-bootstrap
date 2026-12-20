@@ -25,6 +25,11 @@ struct StealthLockScreen: View {
                     .font(.system(size: 15, weight: .regular))
                     .foregroundStyle(.white.opacity(0.45))
             }
+            PatternFlashOverlay(lock: lock)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
             GesturePad(style: .invisible, judge: { (_: UnlockGesture?) -> GesturePad.Verdict? in
                 // ETAPP 17: inget omdöme ritas här. Ett rött streck på låsskärmen vore ett svar, och
                 // ett svar berättar att det finns ett lås att svara med.
@@ -57,5 +62,38 @@ struct StealthLockScreen: View {
         .statusBarHidden(true)
         .onReceive(clock) { now = $0 }
         .onAppear { now = Date() }
+    }
+}
+
+private struct PatternFlashOverlay: View {
+    @ObservedObject var lock: StealthLock
+
+    var body: some View {
+        TimelineView(.animation(paused: !lock.isPatternFlashActive(at: lock.currentUptime()))) { _ in
+            let opacity = lock.patternFlashOpacity(at: lock.currentUptime())
+            GeometryReader { geo in
+                let side = min(geo.size.width, geo.size.height)
+                let pad = CGRect(
+                    x: (geo.size.width - side) / 2,
+                    y: (geo.size.height - side) / 2,
+                    width: side,
+                    height: side
+                )
+                ZStack {
+                    ForEach(0..<UnlockGesture.cellCount, id: \.self) { cell in
+                        let unit = GesturePadPhysics.unitPoint(forCell: cell)
+                        let at = CGPoint(
+                            x: pad.minX + unit.x * pad.width,
+                            y: pad.minY + unit.y * pad.height
+                        )
+                        Circle()
+                            .fill(Color.white.opacity(0.22))
+                            .frame(width: GesturePadPhysics.dotSide, height: GesturePadPhysics.dotSide)
+                            .position(at)
+                    }
+                }
+                .opacity(opacity)
+            }
+        }
     }
 }
