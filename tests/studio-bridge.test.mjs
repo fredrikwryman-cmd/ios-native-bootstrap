@@ -22,6 +22,8 @@ const testflight = read('.github/workflows/testflight.yml');
 // ETAPP 18b
 const burnControlSwift = read('App/BurnControl.swift');
 const engineSwift = read('App/CryptoEnvelopeEngine.swift');
+const torSwift = read('App/TorTransportManager.swift');
+const torControllerObjC = read('Packages/TorBinary/Sources/TorCore/TORController.m');
 // Normaliserade radslut: filen checkas ut med CRLF pa Windows, och blocken nedan klipps ut pa
 // radslut. Pa runnern ar den LF. Testet ska mata koden, inte utcheckningens radslut.
 const html = readFileSync('App/Studio/index.html', 'utf8').replace(/\r\n/g, '\n');
@@ -241,6 +243,49 @@ assert.ok(swift.includes('window.rabbitNativeSetTheme'),
   'StudioHost maste anropa sidans tema-funktion');
 assert.ok(swift.includes('bridge.pushTheme(dark: bridge.resolvedDark)'),
   'temat maste skickas sa fort dokumentet laddat, annars ritas fel tema forst');
+
+// ---------- Tor control-port recovery and stable chat status ----------
+assert.ok(torSwift.includes('"127.0.0.1:auto", forKey: "ControlPort"'),
+  'Tor control port must bind to loopback TCP');
+assert.ok(torSwift.includes('"127.0.0.1:auto", forKey: "SocksPort"'),
+  'Tor SOCKS port must bind to loopback TCP');
+assert.ok(torSwift.includes('config.cookieAuthentication = true'), 'control cookie authentication stays enabled');
+assert.ok(torSwift.includes('.applicationSupportDirectory'), 'embedded Tor uses app-private Application Support');
+assert.ok(torSwift.includes('values.isExcludedFromBackup = true'), 'Tor state is excluded from backup');
+assert.ok(torSwift.includes('if !controller.isConnected'),
+  'control port attachment must account for TorController connecting in its initializer');
+assert.ok(torSwift.includes('retryControlPort(config, attemptsLeft: attemptsLeft)'),
+  'failed control-port connection and authentication are retried');
+assert.ok(torControllerObjC.includes('[self connect:nil]'),
+  'regression anchor: TorController file initializer connects immediately');
+assert.ok(html.includes("if (ev.clientMsgID) toast(ev.message || 'Reläfel', I.ban)"),
+  'poll failures must not restart transient toast animations');
+assert.ok(html.includes("ev.event === 'relayTransport'"), 'native Tor state drives the persistent chat status');
+const relayStatusSource = cut('function relayStatusUpdate(', '\nfunction setRelayStatus');
+const relayStatusContext = {};
+vm.createContext(relayStatusContext);
+vm.runInContext(relayStatusSource + '\n;this.update = relayStatusUpdate;', relayStatusContext);
+const statusUpdate = relayStatusContext.update;
+const disconnected = statusUpdate(null, false, 'Tor-kontrollporten är inte ansluten.');
+assert.equal(disconnected.changed, true, 'first failure is shown');
+const retry = statusUpdate(disconnected.key, false, 'Tor-kontrollporten är inte ansluten.');
+assert.equal(retry.changed, false, 'same failure across retries does not toggle the banner');
+const connected = statusUpdate(retry.key, true, 'Ansluten via Tor.');
+assert.equal(connected.connected, true, 'connected state dismisses the banner');
+assert.equal(connected.changed, true, 'banner dismisses once on recovery');
+assert.equal(statusUpdate(connected.key, true, 'Ansluten via Tor.').changed, false,
+  'repeated connected notifications do not replay the fade');
+assert.equal(statusUpdate(connected.key, false, 'Tor-kontrollporten är inte ansluten.').changed, true,
+  'a real later disconnect shows the status again');
+
+const voiceStudio = read('App/VoiceStudioView.swift');
+const voiceWidget = read('App/VoiceMemoWidget.swift');
+assert.ok(!voiceStudio.includes('Profilen läggs på medan rösten spelas in'),
+  'remove the long voice-profile explainer from the studio');
+assert.ok(!voiceStudio.includes('Klippet skickas aldrig och sparas aldrig'),
+  'remove the redundant clip privacy footer from the studio');
+assert.ok(voiceStudio.includes('.listStyle(.insetGrouped)'), 'studio uses compact grouped rows');
+assert.ok(voiceWidget.includes('VStack(spacing: 10)'), 'player vertical spacing is compact');
 
 // Ljust ar startlaget i appen. Demon i en vanlig flik far fortfarande folja webblasaren.
 const boot = html.slice(html.indexOf('const isNativeHost'));

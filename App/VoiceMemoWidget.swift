@@ -20,7 +20,7 @@ struct VoiceMemoWidget: View {
     private var bars: [Float] { model.isRecording ? model.levels : model.compressed }
 
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 10) {
             timer
             strip
             recordButton
@@ -32,7 +32,7 @@ struct VoiceMemoWidget: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
+        .padding(.vertical, 2)
         .onChange(of: model.hasClip) { _, has in
             // The collapse runs on the way into review, and resets on the way out, so a second take
             // does not start with the first one's bars already folded away.
@@ -44,7 +44,7 @@ struct VoiceMemoWidget: View {
 
     private var timer: some View {
         Text(VoiceMemoWaveform.clock(model.displayTime))
-            .font(.system(size: 44, weight: .light, design: .rounded))
+            .font(.system(size: 38, weight: .light, design: .rounded))
             .monospacedDigit()
             .contentTransition(.numericText())
             .animation(.linear(duration: 0.1), value: model.displayTime)

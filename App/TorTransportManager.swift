@@ -57,10 +57,16 @@ protocol TorEngine: AnyObject {
     /// point runs its main loop until the process exits, so the embedded engine answers false and the
     /// transport then keeps the working directory alive instead of deleting it under a running tor.
     var canRestartInProcess: Bool { get }
+    /// Persistent, app-private directory for embedded engines that remain alive for the process.
+    var stateDirectoryRoot: URL? { get }
     func start(stateDirectory: URL)
     func stop()
     /// Drop the current circuit and build a new one. Used when the identity is burned.
     func requestNewCircuit()
+}
+
+extension TorEngine {
+    var stateDirectoryRoot: URL? { nil }
 }
 
 /// The engine this build ships with: none. It reports an error instead of a circuit, which keeps the
@@ -129,9 +135,18 @@ final class TorTransportManager: ObservableObject, RelayTransport {
         if keepDirectory, let existing = stateDirectory {
             directory = existing
         } else {
-            let fresh = fileManager.temporaryDirectory.appendingPathComponent("tor-\(UUID().uuidString)", isDirectory: true)
+            let root = engine.stateDirectoryRoot ?? fileManager.temporaryDirectory
+            let fresh = engine.stateDirectoryRoot == nil
+                ? root.appendingPathComponent("tor-\(UUID().uuidString)", isDirectory: true)
+                : root.appendingPathComponent("tor", isDirectory: true)
             do {
-                try fileManager.createDirectory(at: fresh, withIntermediateDirectories: false, attributes: nil)
+                if fileManager.fileExists(atPath: fresh.path) { try fileManager.removeItem(at: fresh) }
+                try fileManager.createDirectory(at: fresh, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                var excluded = fresh
+                try excluded.setResourceValues(values)
             } catch {
                 apply(.error("Tor kunde inte skapa sin arbetskatalog."))
                 return
@@ -257,6 +272,9 @@ final class EmbeddedTorEngine: TorEngine {
     private(set) var socksPort: UInt16?
     // Se kommentaren ovan: tor_run_main återvänder aldrig.
     let canRestartInProcess = false
+    var stateDirectoryRoot: URL? {
+        fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+    }
 
     private let queue = DispatchQueue(label: "se.rabbitnotes.ios.tor.engine")
     private let fileManager: FileManager
@@ -298,7 +316,13 @@ final class EmbeddedTorEngine: TorEngine {
         if thread != nil {
             // Tor kör redan i processen. Koppla tillbaka den till nätet i stället för att försöka
             // starta en andra instans, vilket TORThread förbjuder.
-            resume()
+            if let controller, controller.isConnected {
+                resume()
+            } else if let configuration {
+                awaitControlPort(configuration, attemptsLeft: Self.controlPortAttempts)
+            } else {
+                report(.error("Tor kunde inte återansluta till kontrollporten."))
+            }
             return
         }
         sweepLeftovers(keeping: stateDirectory)
@@ -306,12 +330,15 @@ final class EmbeddedTorEngine: TorEngine {
         let config = TorConfiguration()
         config.dataDirectory = stateDirectory
         config.cookieAuthentication = true
-        config.autoControlPort = true
+        config.autoControlPort = false
         config.ignoreMissingTorrc = true
         config.avoidDiskWrites = true
         config.clientOnly = true
         // socksPort-egenskapen skriver bara ut ett fast portnummer. "auto" måste gå via options.
-        config.options.setObject("auto", forKey: "SocksPort" as NSString)
+        // Explicit loopback TCP listeners avoid Unix socket path length limits in the iOS container.
+        config.options.setObject("127.0.0.1:auto", forKey: "ControlPort" as NSString)
+        config.options.setObject(config.controlPortFile?.path ?? "", forKey: "ControlPortWriteToFile" as NSString)
+        config.options.setObject("127.0.0.1:auto", forKey: "SocksPort" as NSString)
         // Ingen lokal DNS-port: namnuppslagning sker hos proxyn, aldrig på enheten.
         config.options.setObject("0", forKey: "DNSPort" as NSString)
         // Avvisa SOCKS-anrop som bär en IP i stället för ett namn. Vi talar bara med en onion-adress,
@@ -336,7 +363,7 @@ final class EmbeddedTorEngine: TorEngine {
         if let file = config.controlPortFile,
            let cookie = config.cookie, !cookie.isEmpty,
            let raw = try? String(contentsOf: file, encoding: .utf8), raw.contains(":") {
-            attach(controlPortFile: file, cookie: cookie)
+            attach(controlPortFile: file, cookie: cookie, config: config, attemptsLeft: attemptsLeft)
             return
         }
         let next = DispatchWorkItem { [weak self] in
@@ -346,25 +373,47 @@ final class EmbeddedTorEngine: TorEngine {
         queue.asyncAfter(deadline: .now() + 0.5, execute: next)
     }
 
-    private func attach(controlPortFile file: URL, cookie: Data) {
+    private func attach(controlPortFile file: URL, cookie: Data, config: TorConfiguration, attemptsLeft: Int) {
         let controller = TorController(controlPortFile: file)
         do {
-            try controller.connect()
+            // TorController's control-port-file initializer connects immediately. Calling connect()
+            // again on that already-live channel returns false, so only retry when initialization
+            // did not establish the channel.
+            if !controller.isConnected {
+                try controller.connect()
+            }
+            guard controller.isConnected else {
+                retryControlPort(config, attemptsLeft: attemptsLeft)
+                return
+            }
         } catch {
-            report(.error("Tor-kontrollporten gick inte att ansluta."))
+            retryControlPort(config, attemptsLeft: attemptsLeft)
             return
         }
-        self.controller = controller
         controller.authenticate(with: cookie) { [weak self] success, _ in
             guard let self else { return }
             self.queue.async {
                 guard success else {
-                    self.report(.error("Tor-kontrollporten nekade autentiseringen."))
+                    controller.disconnect()
+                    self.retryControlPort(config, attemptsLeft: attemptsLeft)
                     return
                 }
+                self.controller = controller
                 self.observeBootstrap(controller)
             }
         }
+    }
+
+    private func retryControlPort(_ config: TorConfiguration, attemptsLeft: Int) {
+        guard attemptsLeft > 1 else {
+            report(.error("Tor-kontrollporten är inte ansluten."))
+            return
+        }
+        let next = DispatchWorkItem { [weak self] in
+            self?.awaitControlPort(config, attemptsLeft: attemptsLeft - 1)
+        }
+        waiter = next
+        queue.asyncAfter(deadline: .now() + 0.5, execute: next)
     }
 
     private func observeBootstrap(_ controller: TorController) {
