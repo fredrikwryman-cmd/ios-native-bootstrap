@@ -13,17 +13,26 @@ Stopp: ingen ny distribution om konto, budget eller signering inte godkänts. Le
 
 ## Export compliance
 
-`ITSAppUsesNonExemptEncryption` står på `true` sedan Etapp 18. Appen använder
+**Ingen av `ITS`-nycklarna ligger i `App/Info.plist`.** Det är mätt, inte valt:
+med `ITSAppUsesNonExemptEncryption` satt till `true` och ingen
+`ITSEncryptionExportComplianceCode` avvisar App Store Connect uppladdningen med
+
+> Validation failed (409) Invalid Export Compliance Code. The export compliance
+> key value [] in the app's Info.plist doesn't match the key value of the app's
+> export compliance documentation.
+
+(körning 50554955713, 2026-12-19). Koden går inte att sätta förrän ett CCATS-
+eller ERN-beslut finns, och ett påhittat värde avvisas av samma kontroll. Utan
+nycklarna ställer App Store Connect frågan per bygge i stället, och
+uppladdningen går igenom.
+
+`<false/>` vore ett falskt svar. Appen använder
 kryptering som ligger utanför Apples undantag för enbart standardiserad
 HTTPS/TLS: Curve25519 för nyckelöverenskommelse och signaturer,
 ChaCha20-Poly1305 för innehållet, en egen dubbelratchet per meddelande, en
 sträckt konstant-tids-hashning av mönsterlåset, och Tor som transport.
 
-`ITSEncryptionExportComplianceCode` är med flit **inte** satt. Den koden
-existerar först efter ett CCATS- eller ERN-beslut från amerikanska BIS, och ett
-påhittat värde får uppladdningen att falla eller granskningen att backa.
-
-Så länge nyckeln saknas görs deklarationen i App Store Connect, under
+Deklarationen görs alltså i App Store Connect, per bygge, under
 App Information → Export Compliance. Frågorna att svara på där:
 
 - Använder appen kryptering? **Ja.**
@@ -32,6 +41,7 @@ App Information → Export Compliance. Frågorna att svara på där:
 - Är appen tillgänglig i Frankrike? Franska myndigheter har en egen
   deklaration som behöver göras separat.
 
-När ett beslut finns: skriv in koden som
-`ITSEncryptionExportComplianceCode` i `App/Info.plist`, så slipper varje
-uppladdning frågan.
+När ett CCATS- eller ERN-beslut finns: lägg tillbaka **båda** nycklarna i
+`App/Info.plist` samtidigt — `ITSAppUsesNonExemptEncryption` som `<true/>` och
+`ITSEncryptionExportComplianceCode` med den riktiga koden. Den ena utan den
+andra är det som fäller uppladdningen.

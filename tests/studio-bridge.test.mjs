@@ -14,6 +14,7 @@ const avatarSwift = read('App/AvatarView.swift');
 // ETAPP 18
 const coverSwift = read('App/CoverTraffic.swift');
 const plist = read('App/Info.plist');
+const readme = read('README.md');
 // ETAPP 18b
 const burnControlSwift = read('App/BurnControl.swift');
 const engineSwift = read('App/CryptoEnvelopeEngine.swift');
@@ -426,10 +427,17 @@ assert.ok(/CoverDecoy\.shared/.test(swift) && /sealCover\(toQueue: queue/.test(s
   'attrappen ska gå till decoy-kön när ingen parning finns');
 
 // Exportdeklarationen stammer mot det appen faktiskt gor.
-assert.ok(/<key>ITSAppUsesNonExemptEncryption<\/key><true\/>/.test(plist),
-  'appen använder kryptering utanför Apples undantag och ska deklarera det');
 // Plisten utan XML-kommentarer: anteckningen om varfor koden saknas ar inte en kod.
 const plistKeys = plist.replace(/<!--[\s\S]*?-->/g, '');
+// ETAPP 18c: UPPMATT. true utan en matchande efterlevnadskod avvisas av App Store Connect med 409
+// (korning 50554955713), och koden gar inte att satta forran ett CCATS- eller ERN-beslut finns. Bada
+// nycklarna ar darfor utelamnade, sa att fragan stalls per bygge i App Store Connect.
+assert.ok(!/<key>ITSAppUsesNonExemptEncryption<\/key>/.test(plistKeys),
+  'ITSAppUsesNonExemptEncryption utan matchande kod fäller uppladdningen: nyckeln ska inte ligga här');
+assert.ok(!/<false\/>\s*(?=[\s\S]*ITSApp)|<key>ITSAppUsesNonExemptEncryption<\/key><false\/>/.test(plistKeys),
+  'den får aldrig komma tillbaka som false: appen har egen E2EE ovanpå TLS');
+assert.ok(/Export compliance/.test(readme) && /App Store Connect/.test(readme),
+  'vägen till deklarationen ska stå dokumenterad, eftersom den inte står i plisten');
 assert.ok(!/<key>ITSEncryptionExportComplianceCode<\/key>/.test(plistKeys),
   'ingen påhittad efterlevnadskod får ligga i Info.plist: den faller vid uppladdning');
 
