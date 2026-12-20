@@ -19,7 +19,7 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color(uiColor: .systemBackground).ignoresSafeArea()
             VStack(spacing: 0) {
                 progressBar
                 Group {
@@ -33,7 +33,7 @@ struct OnboardingView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(.light)
         .onAppear { alias = profiles.profile.alias }
     }
 
@@ -41,7 +41,7 @@ struct OnboardingView: View {
         HStack(spacing: 6) {
             ForEach(Step.allCases, id: \.rawValue) { item in
                 Capsule()
-                    .fill(item.rawValue <= step.rawValue ? Color.green : Color.white.opacity(0.18))
+                    .fill(item.rawValue <= step.rawValue ? Color.green : Color.black.opacity(0.12))
                     .frame(height: 3)
             }
         }
@@ -53,20 +53,12 @@ struct OnboardingView: View {
     // MARK: Step 1
 
     private var intro: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(spacing: 0) {
             Spacer(minLength: 0)
-            Image(systemName: "lock.shield.fill").font(.system(size: 46)).foregroundStyle(.green)
-            Text("Inget konto. Ingen adress.").font(.largeTitle.bold()).foregroundStyle(.white)
-            Text("""
-            Appen har inget konto och frågar aldrig efter ett telefonnummer eller en e-postadress. \
-            Din identitet är ett nyckelpar som bara finns på den här enheten.
-
-            All trafik går genom Tor till en dold tjänst, så servern ser aldrig din IP-adress. \
-            Meddelanden krypteras och dekrypteras bara på enheterna, med en ny nyckel per meddelande.
-
-            Nu väljer du gesten som öppnar appen. Den lagras aldrig som den ritas.
-            """)
-            .font(.body).foregroundStyle(.white.opacity(0.72)).fixedSize(horizontal: false, vertical: true)
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 112))
+                .foregroundStyle(.green)
+                .accessibilityLabel("Skyddad kommunikation")
             Spacer(minLength: 0)
             Button { step = .unlockGesture } label: {
                 Text("Välj upplåsningsgest").frame(maxWidth: .infinity)
@@ -81,22 +73,10 @@ struct OnboardingView: View {
 
     private func gestureStep(duress: Bool) -> some View {
         VStack(spacing: 18) {
-            VStack(spacing: 8) {
-                Text(duress ? "Nödgest (valfri)" : "Hemlig upplåsningsgest")
-                    .font(.title2.bold()).foregroundStyle(.white)
-                // ETAPP 18: rubriken säger vilket av de två dragen som efterfrågas just nu. Att stå
-                // framför en tom ruta och läsa "rita samma bana två gånger" säger ingenting om var i
-                // de två man är.
-                Text(flow.title)
-                    .font(.subheadline).foregroundStyle(.white.opacity(0.68))
-                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                if duress {
-                    Text("Den här gesten öppnar appen och raderar allt, tyst. Hoppa över om du inte vill ha en.")
-                        .font(.footnote).foregroundStyle(.white.opacity(0.52))
-                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.top, 18)
+            Text(duress ? "Pinmönster 2" : "Pinmönster")
+                .font(.title2.bold())
+                .foregroundStyle(.primary)
+                .padding(.top, 18)
 
             // ETAPP 17: här ÄR omdömet poängen. Den som spelar in ett mönster ska se att det togs
             // emot, och se att ett för kort mönster inte gjorde det.
@@ -113,14 +93,9 @@ struct OnboardingView: View {
                 // kvarvarande punkter, utan omdöme och utan frysning.
                 .id(flow.padGeneration)
                 .aspectRatio(1, contentMode: .fit)
-                .background(Color.white.opacity(0.03))
+                .background(Color.black.opacity(0.035))
                 .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
                 .padding(.horizontal, 26)
-
-            Text(hint.isEmpty ? stepHint : hint)
-                .font(.footnote)
-                .foregroundStyle(hint.isEmpty ? Color.white.opacity(0.6) : Color.orange)
-                .frame(height: 20)
 
             HStack(spacing: 12) {
                 if duress {
@@ -136,11 +111,6 @@ struct OnboardingView: View {
             .padding(.bottom, 26)
         }
         .padding(.horizontal, 10)
-    }
-
-    /// Vad som står under rutan i respektive steg, när inget fel står där i stället.
-    private var stepHint: String {
-        flow.stage == .confirm ? "Rita den en gång till." : "Rita en bana över minst \(UnlockGesture.minimumCells) punkter."
     }
 
     private func skipDuress() {
@@ -184,10 +154,10 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 22) {
-                    Text("Din profil").font(.title2.bold()).foregroundStyle(.white).padding(.top, 20)
+                    Text("Din profil").font(.title2.bold()).foregroundStyle(.primary).padding(.top, 20)
                     Text("Allt här är frivilligt och ligger bara på enheten.")
-                        .font(.subheadline).foregroundStyle(.white.opacity(0.65))
-                    ProfileEditor(profiles: profiles, alias: $alias, dark: true)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    ProfileEditor(profiles: profiles, alias: $alias, showsPortrait: false, showsAvatarActions: false)
                 }
                 .padding(.horizontal, 24)
                 .padding(.bottom, 24)
@@ -222,6 +192,9 @@ struct ProfileEditor: View {
     var dark = false
     var showsAlias = true
     var showsPortrait = true
+    var showsAvatarActions = true
+    var showsCarousel = true
+    var showsOnlineStatus = true
 
     @State private var picked: PhotosPickerItem?
     @State private var problem: String?
@@ -236,6 +209,7 @@ struct ProfileEditor: View {
                        showsOnlineDot: profiles.profile.showsOnlineStatus)
             }
 
+            if showsAvatarActions {
             HStack(spacing: 10) {
                 PhotosPicker(selection: $picked, matching: .images, photoLibrary: .shared()) {
                     Label("Egen bild", systemImage: "photo").frame(maxWidth: .infinity)
@@ -249,14 +223,16 @@ struct ProfileEditor: View {
                 .buttonBorderShape(.capsule)
             }
 
-            if case .custom = profiles.profile.avatar {
+            }
+
+            if showsAvatarActions, case .custom = profiles.profile.avatar {
                 Button("Ta bort egen bild", role: .destructive) { profiles.removeCustomAvatar() }
                     .font(.footnote)
             }
 
             // ETAPP 17: rutnätet och remsan är ersatta av karusellen. Ett rutnät visar alla på en gång
             // och pekar inte ut något; karusellen har ett enda mittläge, och det är valet.
-            AvatarCarousel(profiles: profiles, dark: dark)
+            if showsCarousel { AvatarCarousel(profiles: profiles, dark: dark) }
 
             if showsAlias {
                 TextField("", text: $alias, prompt: Text("Visningsnamn (valfritt)"))
@@ -266,6 +242,7 @@ struct ProfileEditor: View {
                     .onChange(of: alias) { _, value in profiles.setAlias(value) }
             }
 
+            if showsOnlineStatus {
             Toggle("Visa onlinestatus", isOn: Binding(
                 get: { profiles.profile.showsOnlineStatus },
                 set: { profiles.setShowsOnlineStatus($0) }
@@ -276,6 +253,8 @@ struct ProfileEditor: View {
                 .font(.caption)
                 .foregroundStyle(dark ? Color.white.opacity(0.5) : Color.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+            }
 
             if let problem {
                 Text(problem).font(.caption).foregroundStyle(.orange)
