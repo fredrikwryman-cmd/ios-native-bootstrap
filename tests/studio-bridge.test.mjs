@@ -292,7 +292,7 @@ assert.ok(read('App/StealthLock.swift').includes('static let enabled = true'), '
 
 // Settings retains the avatar editor and carousel, while its optional name field moves to the existing
 // Identity tab. The selected tile remains clear without the former camera-frame corners.
-assert.ok(settingsSwift.includes('ProfileEditor(profiles: profiles, alias: $alias, showsAlias: false, showsPortrait: false)'),
+assert.ok(settingsSwift.includes('ProfileEditor(profiles: profiles, alias: $alias, showsAlias: false, showsPortrait: false, showsAvatarActions: false)'),
   'Settings keeps the avatar editor while hiding the name field there');
 assert.ok(identityViewSwift.includes('TextField("Visningsnamn (valfritt)", text: $profileAlias)'),
   'profile name editing lives in the existing Identity view');
