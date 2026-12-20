@@ -65,7 +65,11 @@ final class InMemoryStealthStore: SecureKeyValueStore {
 /// skalet med ett tryck. Den ska stå på false före lansering, och raden nedan är det enda som behöver
 /// ändras för att stänga den.
 enum DevUnlock {
+    #if DEBUG
     static let enabled = true
+    #else
+    static let enabled = false
+    #endif
     /// Knappens text, på ett ställe så att den är lätt att hitta när luckan ska bort.
     static let title = "Dev: Lås upp"
 }

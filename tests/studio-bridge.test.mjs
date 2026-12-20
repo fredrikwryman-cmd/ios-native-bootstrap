@@ -288,7 +288,7 @@ assert.ok(!swift.includes('FoldInHalfNoteTicketView') && !swift.includes('active
 assert.ok(/reader\s*=\s*StudioReaderRoute\(id: id, url: url, generation: note\.generation\)/.test(swift),
   'opening a real note must return to the original protected reader route');
 assert.ok(!html.includes('Innehållet visas i den skyddade läsaren'), 'no placeholder countdown after opening');
-assert.ok(read('App/StealthLock.swift').includes('static let enabled = true'), 'DevUnlock remains enabled');
+assert.ok(read('App/StealthLock.swift').includes('#else\n    static let enabled = false'), 'DevUnlock is disabled in Release builds');
 
 // Settings retains the avatar editor and carousel, while its optional name field moves to the existing
 // Identity tab. The selected tile remains clear without the former camera-frame corners.
