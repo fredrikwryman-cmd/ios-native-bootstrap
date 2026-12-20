@@ -41,6 +41,8 @@ jobs:
 
       - name: Cover traffic and post-quantum pairing tests
         run: bash scripts/test-cover-and-pq.sh
+      - name: Export compliance step tests
+        run: python3 tests/export-compliance.test.py
       - name: StudioBridge regression tests
         run: node --test tests/studio-bridge.test.mjs
       - name: Cache verified Tor xcframework

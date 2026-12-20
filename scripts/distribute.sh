@@ -168,3 +168,8 @@ if grep -Eiq '(^|[[:space:]])ERROR:|Failed to upload package|ENTITY_ERROR\\.|HTT
   exit 1
 fi
 echo 'altool completed without detected errors.'
+# Exportfragan. Uppladdningen gar igenom utan ITS-nycklarna i Info.plist, men bygget hamnar da pa
+# Missing Compliance i App Store Connect och gar inte att installera. Steget nedan svarar pa fragan
+# via API:t, for det bygge som just gick upp och for varje annat bygge som annu inte har ett svar.
+# Vad svaret ar bestams av EXPORT_COMPLIANCE_EXEMPT, pa ett stalle, i workflow-filen.
+python3 scripts/clear-export-compliance.py "$keyfile" "$ASC_KEY_ID" "$ASC_ISSUER_ID" "$BUNDLE_ID" "$CURRENT_PROJECT_VERSION"

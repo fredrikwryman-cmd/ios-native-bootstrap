@@ -15,13 +15,28 @@ jobs:
   distribute:
     if: inputs.budget_checked == 'APPROVED' && github.ref == 'refs/heads/main'
     runs-on: macos-26
-    timeout-minutes: 25
+    # Hojd fran 25: efter uppladdningen vantar jobbet pa att Apple ska bearbeta bygget innan
+    # exportfragan gar att besvara, och den vantan far inte kunna falla jobbet efter att bygget
+    # redan gatt upp.
+    timeout-minutes: 35
     env:
       BUNDLE_ID: ${{ vars.BOOTSTRAP_BUNDLE_ID }}
       TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      # Svaret pa App Store Connects exportfraga, pa ETT stalle.
+      #
+      # true  = appens kryptering deklareras som undantagen; byggen slapps igenom automatiskt.
+      # false = icke undantagen; da kravs en app encryption declaration med en CCATS- eller
+      #         ERN-kod, och utan en sadan gar bygget inte att slappa alls.
+      #
+      # Det har ar en deklaration till Apple och i forlangningen till amerikanska BIS, inte en
+      # teknisk installning. Appen har Curve25519, ChaCha20-Poly1305, egen dubbelratchet och Tor,
+      # alltsa mer an undantaget for enbart standardiserad HTTPS/TLS. Vardet star pa true for att
+      # intern TestFlight-testning ska fungera, och maste provas pa nytt fore publik lansering.
+      # Se README, avsnittet Export compliance.
+      EXPORT_COMPLIANCE_EXEMPT: "true"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Check note URL policy (synthetic data)

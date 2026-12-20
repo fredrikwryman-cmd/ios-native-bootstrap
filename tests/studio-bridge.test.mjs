@@ -15,6 +15,10 @@ const avatarSwift = read('App/AvatarView.swift');
 const coverSwift = read('App/CoverTraffic.swift');
 const plist = read('App/Info.plist');
 const readme = read('README.md');
+// ETAPP 18d
+const distribute = read('scripts/distribute.sh');
+const compliance = read('scripts/clear-export-compliance.py');
+const testflight = read('.github/workflows/testflight.yml');
 // ETAPP 18b
 const burnControlSwift = read('App/BurnControl.swift');
 const engineSwift = read('App/CryptoEnvelopeEngine.swift');
@@ -438,6 +442,41 @@ assert.ok(!/<false\/>\s*(?=[\s\S]*ITSApp)|<key>ITSAppUsesNonExemptEncryption<\/k
   'den får aldrig komma tillbaka som false: appen har egen E2EE ovanpå TLS');
 assert.ok(/Export compliance/.test(readme) && /App Store Connect/.test(readme),
   'vägen till deklarationen ska stå dokumenterad, eftersom den inte står i plisten');
+
+// Men utan nyckeln hamnar bygget pa Missing Compliance och gar inte att installera. Svaret maste
+// darfor komma fran API:t i stallet, automatiskt, efter varje uppladdning.
+assert.ok(/clear-export-compliance\.py/.test(distribute),
+  'uppladdningen ska följas av att exportfrågan besvaras, annars fastnar bygget på Missing Compliance');
+assert.ok(distribute.indexOf('altool --upload-app') < distribute.indexOf('clear-export-compliance.py'),
+  'frågan kan inte besvaras innan bygget finns: steget ska ligga efter uppladdningen');
+assert.ok(/PATCH/.test(compliance) && /\/v1\/builds\//.test(compliance),
+  'svaret ska sättas med PATCH mot builds-endpointen');
+assert.ok(/usesNonExemptEncryption/.test(compliance), 'det är det attributet som svaret sätter');
+// Ett svar per bygge ar allt Apple tillater. Ett redan besvarat bygge ar klart, inte trasigt, och
+// far inte falla korningen.
+assert.ok(/ATTRIBUTE\.INVALID/.test(compliance),
+  'ett redan besvarat bygge ska räknas som klart, inte som ett fel');
+// Och varje obesvarat bygge tas, inte bara det som just gick upp: ett bygge som redan ligger och
+// vantar ska bli klart av nasta korning.
+assert.ok(/usesNonExemptEncryption"\) is None/.test(compliance),
+  'varje bygge utan svar ska besvaras, så ett väntande bygge också blir klart');
+
+// Vardet star pa ETT stalle, i workflow-filen, och skriptet vagrar gissa om det saknas.
+assert.ok(/EXPORT_COMPLIANCE_EXEMPT: "true"/.test(testflight),
+  'svaret ska stå i workflow-filen, inte vara inbakat i skriptet');
+assert.ok(!/usesNonExemptEncryption.*=.*(True|False)\b/.test(
+    compliance.replace(/uses_non_exempt = exempt == "false"/, '')),
+  'inget hårdkodat svar får ligga i skriptet');
+assert.ok(/if exempt not in \("true", "false"\)/.test(compliance),
+  'ett saknat eller skevt värde ska stoppa steget, inte tolkas');
+assert.ok(/uses_non_exempt = exempt == "false"/.test(compliance),
+  'undantagen kryptering betyder usesNonExemptEncryption = false; den vändningen är lätt att vända fel');
+
+// Vantan pa Apples bearbetning far inte kunna falla jobbet efter att bygget redan gatt upp.
+assert.ok(/timeout-minutes: 35/.test(testflight),
+  'jobbet ska ha tid att vänta ut bearbetningen');
+assert.ok(/return 0/.test(compliance.slice(compliance.indexOf('har inte dykt upp'))),
+  'ett bygge som ännu bearbetas ska inte fälla körningen: uppladdningen gick ju igenom');
 assert.ok(!/<key>ITSEncryptionExportComplianceCode<\/key>/.test(plistKeys),
   'ingen påhittad efterlevnadskod får ligga i Info.plist: den faller vid uppladdning');
 
@@ -508,4 +547,5 @@ console.log('PASS: open/revoke guard model, stale generations and JS timer cance
   + 'cover traffic that no longer falls silent without a pairing, '
   + 'an export declaration that matches what the app actually does, '
   + 'one burn press model with no clock of its own in the page, '
-  + 'and decoy packets that cannot reach the interface by any of three routes');
+  + 'decoy packets that cannot reach the interface by any of three routes, '
+  + 'and an export answer sent from one place over the API after every upload');

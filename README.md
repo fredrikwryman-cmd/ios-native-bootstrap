@@ -32,8 +32,30 @@ HTTPS/TLS: Curve25519 för nyckelöverenskommelse och signaturer,
 ChaCha20-Poly1305 för innehållet, en egen dubbelratchet per meddelande, en
 sträckt konstant-tids-hashning av mönsterlåset, och Tor som transport.
 
-Deklarationen görs alltså i App Store Connect, per bygge, under
-App Information → Export Compliance. Frågorna att svara på där:
+Deklarationen görs i stället **automatiskt via App Store Connect-API:t**, efter
+uppladdningen, av `scripts/clear-export-compliance.py`. Steget sätter
+`usesNonExemptEncryption` på bygget med `PATCH /v1/builds/{id}` och gör det för
+varje bygge som ännu saknar svar, så ett bygge som redan ligger och väntar på
+Missing Compliance blir klart vid nästa körning. Apple tillåter bara ett svar
+per bygge; ett försök att ändra ett redan satt värde svarar
+`ENTITY_ERROR.ATTRIBUTE.INVALID` och räknas som klart.
+
+Vad som skickas styrs av `EXPORT_COMPLIANCE_EXEMPT` i
+`.github/workflows/testflight.yml`, på ett enda ställe:
+
+| Värde | Skickar | Följd |
+|---|---|---|
+| `"true"` | `usesNonExemptEncryption: false` | Bygget blir Ready to Test automatiskt |
+| `"false"` | `usesNonExemptEncryption: true` | Kräver en app encryption declaration med CCATS- eller ERN-kod; utan den går bygget inte att släppa |
+
+Värdet står på `"true"` för att intern TestFlight-testning ska fungera. **Det är
+en deklaration till Apple och i förlängningen till amerikanska BIS, inte en
+teknisk inställning**, och den måste prövas på nytt före publik lansering —
+appen har Curve25519, ChaCha20-Poly1305, egen dubbelratchet och Tor, alltså mer
+än undantaget för enbart standardiserad HTTPS/TLS.
+
+Samma frågor kan också besvaras manuellt i App Store Connect, under
+App Information → Export Compliance:
 
 - Använder appen kryptering? **Ja.**
 - Är det enbart kryptering som Apple undantar (standard-HTTPS/TLS, kryptering
