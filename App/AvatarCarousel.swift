@@ -38,7 +38,7 @@ struct AvatarCarousel: View {
                 }
                 .onChange(of: outer.size.width) { _, width in containerWidth = width }
             }
-            .frame(height: AvatarLens.side * AvatarLens.peakScale + 16)
+            .frame(height: AvatarLens.side * AvatarLens.peakScale + 26)
 
             title
         }
@@ -66,7 +66,9 @@ struct AvatarCarousel: View {
                             let distance = proxy.frame(in: .named(carouselSpace)).midX - width / 2
                             return content
                                 .offset(x: AvatarLens.offset(distance: distance))
-                                .scaleEffect(AvatarLens.scale(distance: distance))
+                                .scaleEffect(x: AvatarLens.scale(distance: distance),
+                                             y: AvatarLens.scale(distance: distance) + 10 / AvatarLens.side)
+                                .offset(y: -10)
                                 .saturation(AvatarLens.saturation(distance: distance))
                                 .blur(radius: AvatarLens.blur(distance: distance))
                                 .opacity(AvatarLens.opacity(distance: distance))
