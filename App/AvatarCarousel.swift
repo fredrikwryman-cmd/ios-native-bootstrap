@@ -68,7 +68,7 @@ struct AvatarCarousel: View {
                                 .offset(x: AvatarLens.offset(distance: distance))
                                 .scaleEffect(x: AvatarLens.scale(distance: distance),
                                              y: AvatarLens.scale(distance: distance) + 10 / AvatarLens.side)
-                                .offset(y: -10)
+                                .offset(y: -5) // +10 pt height: top -10 pt, bottom unchanged.
                                 .saturation(AvatarLens.saturation(distance: distance))
                                 .blur(radius: AvatarLens.blur(distance: distance))
                                 .opacity(AvatarLens.opacity(distance: distance))
