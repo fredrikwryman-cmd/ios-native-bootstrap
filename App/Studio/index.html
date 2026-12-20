@@ -399,6 +399,7 @@ body[data-theme="dark"] .phone{background:linear-gradient(140deg,#5B5955 0%,#2E2
 .vs-close{all:unset;box-sizing:border-box;display:none;width:100%;height:42px;margin-top:10px;border-radius:12px;background:rgba(255,255,255,.12);color:#FFFFFF;font-size:13px;font-weight:650;align-items:center;justify-content:center;cursor:pointer}
 .vs[data-s="shredded"] .vs-close{display:flex}
 .vs-hint{position:relative;font-size:11.5px;color:#8FA59B;text-align:center;margin-top:10px;line-height:1.35}
+body.native-voice-capture #vs,body.native-voice-capture #vsBackdrop{display:none!important}
 
 /* Toast */
 .toast{position:absolute;top:150px;left:50%;transform:translate(-50%,-30px) scale(.9);opacity:0;z-index:70;background:var(--card);color:var(--fg);font-size:13px;font-weight:600;padding:9px 14px;border-radius:16px;box-shadow:0 10px 30px -8px rgba(0,0,0,.3),0 0 0 .5px var(--line);display:flex;gap:7px;align-items:center;white-space:nowrap;transition:transform .5s var(--spring),opacity .25s;pointer-events:none}
@@ -820,9 +821,8 @@ chat.addEventListener('click', e => {
    medvetet val fran tidigare etapper och far inte rivas upp av en animation. Baksidan sager var
    innehallet finns, och barbar samma nedrakning och samma raderingsknapp som ett demokort. */
 function foldOpenNative(n) {
-  if (!n) return;
-  const seconds = Number.isFinite(window.rabbitBurnSeconds) ? window.rabbitBurnSeconds : 0;
-  foldOpenTicket(n.id, 'Innehållet visas i den skyddade läsaren. Det lämnar aldrig appens eget minne.', seconds);
+  // The native fold ticket is rendered in the chat's SwiftUI layer. Keep the web card sealed until
+  // that card has opened the one-time link, so plaintext never enters the DOM.
 }
 
 function addNote(opts, animate = true) {
@@ -1193,7 +1193,8 @@ $('#vsPlayBtn').addEventListener('click', () => {
     reviewClip.playing = false;
     setReviewPlayback(false);
   } else {
-    nativeAudio({action:'playVoiceClip',clipId:reviewClip.id});
+    if ((reviewClip.progress || 0) >= 1) reviewClip.progress = 0;
+    nativeAudio({action:'playVoiceClip',clipId:reviewClip.id,progress:reviewClip.progress || 0});
     reviewClip.playing = true;
     setReviewPlayback(true);
   }
@@ -1214,6 +1215,26 @@ $('#vsSendBtn').addEventListener('click', () => {
   }
   later(() => alexReply(),400);
 });
+window.rabbitNativeStopRecording = () => endRec();
+window.rabbitNativeSelectVoiceFilter = raw => {
+  if (!profiles.includes(raw)) return;
+  const button = $(`[data-prof="${raw}"]`, $('#vsProfiles'));
+  if (button) button.click();
+};
+window.rabbitNativeVoiceCardAction = (action, fraction) => {
+  if (action === 'playback') { $('#vsPlayBtn').click(); return; }
+  if (action === 'discard') { discardReview(); return; }
+  if (action === 'send') { $('#vsSendBtn').click(); return; }
+  if (action === 'scrub' && reviewClip) {
+    if (reviewClip.playing) {
+      nativeAudio({action:'stopVoiceClip'});
+      reviewClip.playing = false;
+      setReviewPlayback(false);
+    }
+    reviewClip.progress = Math.max(0, Math.min(1, Number(fraction)||0));
+    nativeAudio({action:'scrubVoiceClip',clipId:reviewClip.id,progress:reviewClip.progress});
+  }
+};
 function addVoice(secs,clipId,profile,dir='out') {
   if (!clipId) return;
   const bars = Array.from({length:28},()=>`<i style="height:${4+Math.random()*18}px"></i>`).join('');
@@ -1263,6 +1284,8 @@ window.rabbitNativeAudioEvent = event => {
     if (reviewClip) reviewClip.playing = false;
     setReviewPlayback(false);
     if (activeVoiceButton) { activeVoiceButton.innerHTML = I.play; activeVoiceButton = null; }
+  } else if (event.event === 'audioProgress') {
+    if (reviewClip) reviewClip.progress = Math.max(0, Math.min(1, Number(event.progress)||0));
   }
 };
 /* ---------- One-Time Note Reader sheet ---------- */

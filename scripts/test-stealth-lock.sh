@@ -14,6 +14,8 @@ xcrun --sdk macosx swiftc -parse-as-library \
   App/StealthLock.swift \
   App/ProfileStore.swift \
   App/VoiceMemoWaveform.swift \
+  App/Sources/Components/FoldInHalfNoteTicketView.swift \
+  App/Sources/Components/VoiceMemoCaptureCardView.swift \
   App/AvatarLens.swift \
   App/GesturePadPhysics.swift \
   App/GestureEnrollmentFlow.swift \

@@ -95,10 +95,6 @@ struct AvatarCarousel: View {
 
     private func tile(_ index: Int) -> some View {
         AvatarView(avatar: .builtIn(index), initial: "", side: AvatarLens.side)
-            .overlay {
-                AvatarView.shape(side: AvatarLens.side)
-                    .stroke(Color.green.opacity(selectedIndex == index ? 0.9 : 0), lineWidth: 2)
-            }
             .accessibilityLabel("Avatar \(index + 1)")
     }
 

@@ -336,10 +336,12 @@ assert.ok(/body\.textContent = ''/.test(ticketWipeSource), 'raderingen ska tömm
 assert.ok(/clearInterval\(ticketTimers\[id\]\)/.test(ticketWipeSource), 'raderingen ska stoppa klockan');
 assert.ok(/data-ticket-wipe/.test(html), 'det ska finnas en knapp för omedelbar radering');
 
-// Klartexten i ett RIKTIGT krypterat kort får aldrig hamna i DOM:en. Vikningen får inte riva upp det.
+// Klartexten i ett RIKTIGT krypterat kort stays in the native ticket, never the DOM.
 assert.ok(/function foldOpenNative/.test(html), 'ett krypterat kort ska vikas utan att klartexten skrivs ut');
-assert.ok(/Innehållet visas i den skyddade läsaren/.test(html),
-  'baksidan på ett krypterat kort ska peka på läsaren, inte bära innehållet');
+assert.ok(/FoldInHalfNoteTicketView/.test(swift) && /decryptAndOpenTicket/.test(swift),
+  'krypterade kort ska öppnas i den vikbara native-biljetten i chatten');
+assert.ok(!/foldOpenTicket\(n\.id,\s*'Innehållet visas/.test(html),
+  'den krypterade anteckningen ska inte ersättas med en statisk webbläsartext');
 assert.ok(!/data-ticket-text\][^;]*=\s*ev\.(plain|text|secret)/.test(html),
   'inget reläsvar får skrivas rakt in i biljettens textfält');
 
