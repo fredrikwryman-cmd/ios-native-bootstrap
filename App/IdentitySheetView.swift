@@ -27,6 +27,7 @@ struct IdentitySheetView: View {
                                    showsOnlineDot: profiles.profile.showsOnlineStatus)
                         Spacer()
                     }.padding(.vertical, 12)
+                    ProfileEditor(profiles: profiles, alias: $profileAlias, showsAlias: false, showsPortrait: false, showsCarousel: false, showsOnlineStatus: false)
                     TextField("Visningsnamn (valfritt)", text: $profileAlias)
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
