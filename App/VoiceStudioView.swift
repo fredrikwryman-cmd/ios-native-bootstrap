@@ -30,29 +30,24 @@ struct VoiceStudioView: View {
                         }
                     }
                 }
-            } header: {
-                Text("Röstprofil")
-            } footer: {
-                Text("Profilen läggs på medan rösten spelas in, inte efteråt. Därför gäller en inspelning en profil: byt profil och spela in testfrasen igen för att jämföra.")
-            }
+            } header: { Text("Röstprofil") }
+            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
 
             Section {
                 // ETAPP 16: hela inspelningen och förhandslyssningen ligger i widgeten. Raderingen står
                 // kvar som en egen rad, eftersom en knapp som nollställer ljudbufferten inte ska vara
                 // något man råkar svepa fram.
                 VoiceMemoWidget(model: model)
-                    .listRowInsets(EdgeInsets(top: 10, leading: 8, bottom: 14, trailing: 8))
+                    .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 4, trailing: 8))
                 if model.hasClip {
                     Button("Radera testklippet", role: .destructive) { model.discard() }
                 }
-            } header: {
-                Text("Testfras")
-            } footer: {
-                Text("Klippet skickas aldrig och sparas aldrig. Det ligger i minnet tills du lämnar sidan.")
-            }
+            } header: { Text("Testfras") }
         }
         .navigationTitle("Röstskyddsstudio")
         .navigationBarTitleDisplayMode(.inline)
+        .listStyle(.insetGrouped)
+        .scrollBounceBehavior(.basedOnSize)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { BurnButton() }
             if presentedAsSheet { ToolbarItem(placement: .topBarTrailing) { Button("Klar") { dismiss() } } }
