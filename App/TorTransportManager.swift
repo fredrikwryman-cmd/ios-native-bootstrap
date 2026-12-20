@@ -380,10 +380,11 @@ final class EmbeddedTorEngine: TorEngine {
             // again on that already-live channel returns false, so only retry when initialization
             // did not establish the channel.
             if !controller.isConnected {
-                guard try controller.connect() else {
-                    retryControlPort(config, attemptsLeft: attemptsLeft)
-                    return
-                }
+                try controller.connect()
+            }
+            guard controller.isConnected else {
+                retryControlPort(config, attemptsLeft: attemptsLeft)
+                return
             }
         } catch {
             retryControlPort(config, attemptsLeft: attemptsLeft)
