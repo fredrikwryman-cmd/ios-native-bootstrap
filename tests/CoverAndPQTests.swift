@@ -113,8 +113,13 @@ struct CoverAndPQTests {
         let inboxes = Set((0..<256).map { _ in CoverTraffic.randomQueueId() })
         precondition(inboxes.count == 256, "FAIL: tva koer ska aldrig sammanfalla")
         precondition(!inboxes.contains(decoy.queueId), "FAIL: decoy-kon far inte vara nagon annans inkorg")
-        let ownInbox = IdentityManager(ephemeral: true).inboxQueue.queueId
-        precondition(ownInbox != decoy.queueId, "FAIL: decoy-kon far inte vara enhetens egen inkorg")
+        // En riktig inkorg skapas av RelayQueue.create(). Decoy-kon ar ritad ur samma rum men ar
+        // aldrig en av dem, och framfor allt lamnas den aldrig till nagon.
+        for _ in 0..<32 {
+            guard let real = RelayQueue.create() else { preconditionFailure("FAIL: en ko ska ga att skapa") }
+            precondition(real.queueId.count == 64, "FAIL: en riktig ko ar ocksa 64 tecken")
+            precondition(real.queueId != decoy.queueId, "FAIL: decoy-kon far inte vara nagons inkorg")
+        }
 
         // Och det viktiga: en attrapp till decoy-kon ar ett kuvert som vager exakt lika mycket pa traden
         // som en attrapp till en parad kontakt. Vore den en enda byte annorlunda vore den varre an
