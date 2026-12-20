@@ -467,9 +467,10 @@ body.native-voice-capture #vs,body.native-voice-capture #vsBackdrop{display:none
 .composer{
   --composer-bg:#FBFCFB;
   position:absolute!important;left:0!important;right:0!important;bottom:0!important;
-  width:83.7209%¡important;max-width:none!important;margin-left:auto!important;margin-right:auto!important;
-  margin-bottom:calc(env(safe-area-inset-bottom, 0px) + 12.17px)!important;
-  min-height:72px!important;padding:14px 15.67px 14px 13.87px!important;
+  width:83.7209%!important;max-width:none!important;margin-left:auto!important;margin-right:auto!important;
+  /* Native host extends to the physical bottom; WKWebView reports a zero inset. */
+  margin-bottom:46.17px!important;
+  min-height:72px!important;padding:13.5px 15.67px 13.5px 13.87px!important;
   border-radius:36px!important;background:var(--composer-bg)!important;
   backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
   border:.5px solid rgba(60,60,67,.08)!important;
@@ -485,7 +486,7 @@ body.native-voice-capture #vs,body.native-voice-capture #vsBackdrop{display:none
 .composer .input-row{display:flex!important;align-items:center!important;gap:0!important;min-height:44px!important}
 .composer .mic{
   width:44px!important;height:44px!important;min-width:44px!important;min-height:44px!important;
-  border-radius:50%¡important;background:transparent!important;box-shadow:none!important;border:0!important;
+  border-radius:50%!important;background:transparent!important;box-shadow:none!important;border:0!important;
   color:#111113!important;margin-right:10.57px!important;padding:0!important;
 }
 .composer .mic svg{width:20px!important;height:20px!important}
@@ -504,13 +505,13 @@ body.native-voice-capture #vs,body.native-voice-capture #vsBackdrop{display:none
   flex:1!important;min-width:0!important;width:100%!important;border:0!important;outline:none!important;
   background:transparent!important;resize:none!important;
   font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif!important;
-  font-size:20.5px!important;line-height:1.25!eimportant;padding:9px 6px 9px 0!important;
+  font-size:20.5px!important;line-height:1.25!important;padding:9px 6px 9px 0!important;
   color:#111113!important;caret-color:#009768!important;letter-spacing:-.015em!important;
 }
 .composer .field textarea::placeholder{color:#8E8E93!important;opacity:1!important}
 .composer .note-toggle{
   width:44px!important;height:44px!important;min-width:44px!important;min-height:44px!important;
-  border-radius:50%¡important;background:transparent!important;box-shadow:none!important;border:0!important;
+  border-radius:50%!important;background:transparent!important;box-shadow:none!important;border:0!important;
   color:#111113!important;position:relative!important;margin-left:4px!important;
 }
 .composer .note-toggle::before{
@@ -520,6 +521,8 @@ body.native-voice-capture #vs,body.native-voice-capture #vsBackdrop{display:none
 .composer .note-toggle svg{width:19px!important;height:20px!important;position:relative;z-index:1;color:#111113!important}
 .composer .note-toggle[aria-pressed="true"]::before{background:#C8EBD8}
 .composer .send{margin-left:6px!important;flex:none!important}
+/* When an empty note is being composed, the hidden send control must not reserve typing space. */
+.composer[data-mode="note"] .send:not(.show){display:none}
 @media (prefers-reduced-motion: reduce){
   .composer,.composer .mic,.composer .note-toggle::before{transition:none!important}
 }
@@ -556,9 +559,7 @@ body>.toolbar,.hint,.stage::before{display:none!important}
    eget. Chattytan målas hela vägen ned och fältet hålls undan från hemindikatorn med inset-paddingen
    i stället för med en marginal som lämnade en remsa i en annan färg efter sig. */
 .app,.screen,.chat{background:var(--chat)!important}
-.chat{padding-bottom:calc(env(safe-area-inset-bottom, 0px) + 96px)!important}
-.composer{bottom:0!important;left:12px!important;right:12px!important;
-  margin-bottom:calc(env(safe-area-inset-bottom, 0px) + 6px)!important}
+.chat{padding-bottom:132.17px}
 /* Ett lager i chattytans färg bakom hemindikatorn, så att inget av fönstret bakom webbvyn kan synas
    som en kant om sidan skulle ritas en bildruta för sent. */
 .app::after{content:"";position:absolute;left:0;right:0;bottom:0;height:env(safe-area-inset-bottom, 0px);
@@ -1054,16 +1055,16 @@ function setMode(m) {
   const nb = $('#noteBtn');
   nb.setAttribute('aria-pressed', m === 'note');
   nb.setAttribute('aria-label', m === 'note' ? 'Engångsanteckning på – tryck för vanligt meddelande' : 'Engångsanteckning');
-  msg.placeholder = m === 'note' ? 'Skriv en hemlig anteckning…' : 'Meddelande';
+  msg.placeholder = m === 'note' ? 'Hemlig anteckning…' : 'Meddelande';
   sendBtn.innerHTML = m === 'note' ? I.lock : I.up;
   sendBtn.setAttribute('aria-label', m === 'note' ? 'Kryptera och skicka' : 'Skicka');
 }
 $('#noteBtn').addEventListener('click', () => setMode(mode === 'note' ? 'text' : 'note'));
 const syncChatInset = () => {
   const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
-  // Del A punkt 3: composer height plus a small gap. The 22 px strip for the drawn home indicator
-  // is gone, because in the app the device draws its own.
-  chat.style.paddingBottom = composer.offsetHeight + 14 + 'px';
+  // Reserve the entire floating composer, its bottom margin and the gap above it.
+  const bottomGap = parseFloat(getComputedStyle(composer).marginBottom) || 0;
+  chat.style.paddingBottom = composer.offsetHeight + bottomGap + 14 + 'px';
   if (atBottom) chat.scrollTop = chat.scrollHeight;
 };
 new ResizeObserver(syncChatInset).observe(composer);
@@ -1075,13 +1076,11 @@ new ResizeObserver(syncChatInset).observe(composer);
     const vvOpen = vv ? (window.innerHeight - vv.height > 120) : false;
     const active = document.activeElement === msg || vvOpen;
     composer.classList.toggle('kb-open', active);
-    if (active && vv) {
-      const kbLift = Math.max(0, window.innerHeight - (vv.height + vv.offsetTop));
-      composer.style.transform = kbLift > 0 ? `translateY(-${kbLift}px)` : '';
-    } else {
-      composer.style.transform = '';
-    }
+    // SwiftUI already resizes the WKWebView above the keyboard accessory bar.
+    // Never apply an additional visualViewport translation.
+    syncChatInset();
   };
+  composer.addEventListener('transitionend', syncChatInset);
   msg.addEventListener('focus', syncComposerKb);
   msg.addEventListener('blur', () => setTimeout(syncComposerKb, 40));
   if (window.visualViewport) {
