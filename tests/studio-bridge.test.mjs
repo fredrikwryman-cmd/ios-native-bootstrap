@@ -75,6 +75,7 @@ const el = {
 };
 const n = { state: 'sealed', generation: 0, el };
 const ctx = {
+  inlineNoteID: null,
   notes: { real: n },
   clearTimeout(id) { callbacks.delete(id); },
   setTimeout(fn) { const id = ++next; callbacks.set(id, fn); return id; },
@@ -286,13 +287,12 @@ assert.ok(!swift.includes('FoldInHalfNoteTicketView') && !swift.includes('active
   'the Etapp 19 native fold ticket must be removed');
 assert.ok(/reader\s*=\s*StudioReaderRoute\(id: id, url: url, generation: note\.generation\)/.test(swift),
   'opening a real note must return to the original protected reader route');
-assert.ok(html.includes('foldOpenTicket(n.id, \'Innehållet visas i den skyddade läsaren.'),
-  'the sealed dark-green web card must point back to the protected reader');
+assert.ok(!html.includes('Innehållet visas i den skyddade läsaren'), 'no placeholder countdown after opening');
 assert.ok(read('App/StealthLock.swift').includes('static let enabled = true'), 'DevUnlock remains enabled');
 
 // Settings retains the avatar editor and carousel, while its optional name field moves to the existing
 // Identity tab. The selected tile remains clear without the former camera-frame corners.
-assert.ok(settingsSwift.includes('ProfileEditor(profiles: profiles, alias: $alias, showsAlias: false)'),
+assert.ok(settingsSwift.includes('ProfileEditor(profiles: profiles, alias: $alias, showsAlias: false, showsPortrait: false)'),
   'Settings keeps the avatar editor while hiding the name field there');
 assert.ok(identityViewSwift.includes('TextField("Visningsnamn (valfritt)", text: $profileAlias)'),
   'profile name editing lives in the existing Identity view');
@@ -306,7 +306,7 @@ assert.ok(!voiceStudio.includes('Profilen läggs på medan rösten spelas in'),
   'remove the long voice-profile explainer from the studio');
 assert.ok(!voiceStudio.includes('Klippet skickas aldrig och sparas aldrig'),
   'remove the redundant clip privacy footer from the studio');
-assert.ok(voiceStudio.includes('.listStyle(.insetGrouped)'), 'studio uses compact grouped rows');
+assert.ok(voiceStudio.includes('GeometryReader') && voiceStudio.includes('geometry.size.height * 0.46'), 'studio balances available height');
 assert.ok(voiceWidget.includes('VStack(spacing: 10)'), 'player vertical spacing is compact');
 
 // Ljust ar startlaget i appen. Demon i en vanlig flik far fortfarande folja webblasaren.
@@ -405,8 +405,7 @@ assert.ok(/data-ticket-wipe/.test(html), 'det ska finnas en knapp för omedelbar
 
 // Klartexten i ett RIKTIGT krypterat kort stannar i den skyddade läsaren.
 assert.ok(/function foldOpenNative/.test(html), 'ett krypterat kort ska öppnas via den skyddade läsaren');
-assert.ok(/foldOpenTicket\(n\.id,\s*'Innehållet visas i den skyddade läsaren/.test(html),
-  'kortet ska åter visa den ursprungliga texten om skyddad läsare');
+assert.ok(!swift.includes('.sheet(item: $bridge.reader'), 'chat notes are native inline views, never sheets');
 assert.ok(!/data-ticket-text\][^;]*=\s*ev\.(plain|text|secret)/.test(html),
   'inget reläsvar får skrivas rakt in i biljettens textfält');
 
@@ -616,3 +615,27 @@ console.log('PASS: open/revoke guard model, stale generations and JS timer cance
   + 'one burn press model with no clock of its own in the page, '
   + 'decoy packets that cannot reach the interface by any of three routes, '
   + 'and an export answer sent from one place over the API after every upload');
+
+// Inline reader: only geometry crosses the WebView boundary, never decrypted content.
+const noteContext = vm.createContext({I: new Proxy({}, {get: () => ''})});
+vm.runInContext(html.slice(html.indexOf('function noteHTML('), html.indexOf('/* ETAPP 17: vik upp')), noteContext);
+const closedMarkup = noteContext.noteHTML({id:'test', native:true, from:'out', state:'sealed', sentAt:'08:06'});
+assert.ok(closedMarkup.includes('1 öppning · lokalt kort · 08:06'));
+const openedMarkup = noteContext.noteHTML({state:'opened'});
+assert.equal(openedMarkup, '<div class="sys">Engångsanteckning öppnad och raderad</div>');
+let frameMessage;
+const geometryContext = vm.createContext({inlineNoteID:'test', nativeSend: x => { frameMessage = x; },
+  chat: {querySelector: () => ({getBoundingClientRect: () => ({x:20,y:150,width:300,height:340})}),
+         getBoundingClientRect: () => ({top:100,bottom:700})}});
+vm.runInContext(html.slice(html.indexOf('function reportInlineNoteFrame('), html.indexOf('function showInlineNote(')), geometryContext);
+geometryContext.reportInlineNoteFrame();
+assert.deepEqual(JSON.parse(JSON.stringify(frameMessage)), {action:'noteFrame',id:'test',x:20,y:150,width:300,height:340,top:100,bottom:700});
+geometryContext.inlineNoteID = null; frameMessage = null;
+geometryContext.reportInlineNoteFrame(); assert.equal(frameMessage, null);
+assert.ok(swift.includes('if notice == .screenshot && contact.isSelfTest == true { return true }'));
+assert.ok(!swift.includes('"own": true, "undelivered": true'), 'failed sends cannot create a duplicate screenshot row');
+assert.ok(identityViewSwift.includes('AvatarView(avatar: profiles.profile.avatar'));
+assert.ok(profileEditorSwift.includes('if showsPortrait {'));
+const nativeReader = read('App/NativeNoteReader.swift');
+assert.ok(nativeReader.includes('plaintext = ""') && nativeReader.includes('.onDisappear { invalidate() }'));
+assert.ok(nativeReader.includes('if inline && !protectedNote { open() }'));

@@ -717,7 +717,7 @@ function bubble(from, text, animate) { return row(from, `<div class="bubble">${e
 function metaLine(text, icon = '') { const m = document.createElement('div'); m.className = 'meta'; m.innerHTML = icon + esc(text); return m; }
 
 function noteHTML(n) {
-  if (n.state === 'opened') return `<div class="note tomb fade-in"><span class="tomb-ic">${I.fire}</span><div><div class="tomb-title">Öppnad &amp; raderad</div><div class="tomb-sub">${n.from === 'out' ? 'Öppnad i appen' : 'Du öppnade den'} · ${n.closedAt}<br>Länken är förbrukad.</div></div></div>`;
+  if (n.state === 'opened') return '<div class="sys">Engångsanteckning öppnad och raderad</div>';
   if (n.state === 'revoked') return `<div class="note tomb fade-in"><span class="tomb-ic">${I.ban}</span><div><div class="tomb-title">Återkallad</div><div class="tomb-sub">${n.closedAt} · Återkallelse bekräftad (villkorad).</div></div></div>`;
   if (n.state === 'uncertain') return `<div class="note tomb fade-in" data-native-note="${n.id}"><span class="tomb-ic">${I.info}</span><div><div class="tomb-title">Öppning ej bekräftad</div><div class="tomb-sub">Kan vara förbrukad. <button data-open="${n.id}">Försök manuellt</button></div></div></div>`;
   if (n.state === 'unavailable') return `<div class="note tomb fade-in"><span class="tomb-ic">${I.ban}</span><div><div class="tomb-title">Otillgänglig</div><div class="tomb-sub">Anteckningen kan inte öppnas.</div></div></div>`;
@@ -736,7 +736,7 @@ function noteHTML(n) {
             <span class="tk-seal">${I.lock}</span>
             <div>
               <div class="tk-title">Förseglad engångsanteckning</div>
-              <div class="tk-sub">1 öppning<span class="dot"></span>${n.native ? 'lokalt kort' : (n.from === 'in' ? 'från Alex (demo)' : 'till Alex (demo)')}<span class="dot"></span>${n.sentAt}</div>
+              <div class="tk-sub">1 öppning · ${n.native ? 'lokalt kort' : (n.from === 'in' ? 'från Alex (demo)' : 'till Alex (demo)')} · ${n.sentAt}</div>
             </div>
           </div>
           <div class="redact" aria-hidden="true">${widths.map(w => `<i style="width:${w}%"></i>`).join('')}</div>
@@ -825,10 +825,33 @@ chat.addEventListener('click', e => {
    medvetet val fran tidigare etapper och far inte rivas upp av en animation. Baksidan sager var
    innehallet finns, och barbar samma nedrakning och samma raderingsknapp som ett demokort. */
 function foldOpenNative(n) {
-  if (!n) return;
-  const seconds = Number.isFinite(window.rabbitBurnSeconds) ? window.rabbitBurnSeconds : 0;
-  foldOpenTicket(n.id, 'Innehållet visas i den skyddade läsaren. Det lämnar aldrig appens eget minne.', seconds);
+  // Native starts the reader only after its own opening guard accepts this card.
 }
+let inlineNoteID = null;
+function reportInlineNoteFrame() {
+  if (!inlineNoteID) return;
+  const card = chat.querySelector('[data-inline-note]');
+  if (!card) return;
+  const r = card.getBoundingClientRect(), viewport = chat.getBoundingClientRect();
+  nativeSend({ action: 'noteFrame', id: inlineNoteID, x: r.x, y: r.y,
+    width: r.width, height: r.height, top: viewport.top, bottom: viewport.bottom });
+}
+function showInlineNote(id) {
+  const n = notes[id]; if (!n) return;
+  inlineNoteID = id;
+  n.el.innerHTML = '<div data-inline-note style="width:min(320px,80vw);height:340px" aria-label="Skyddad anteckning"></div>';
+  n.el.scrollIntoView({block: 'nearest'});
+  reportInlineNoteFrame();
+}
+function closeInlineNote(id) {
+  if (inlineNoteID === id) inlineNoteID = null;
+  const n = notes[id]; if (n) n.el.innerHTML = noteHTML(n);
+}
+chat.addEventListener('scroll', reportInlineNoteFrame, {passive: true});
+window.addEventListener('resize', reportInlineNoteFrame);
+new ResizeObserver(reportInlineNoteFrame).observe(chat);
+new MutationObserver(reportInlineNoteFrame).observe(chat, {childList: true, subtree: true});
+window.visualViewport?.addEventListener('resize', reportInlineNoteFrame);
 
 function addNote(opts, animate = true) {
   const n = { id: 'n' + (++noteSeq), state: 'sealed', sentAt: now(), ...opts };
@@ -845,6 +868,7 @@ function setNoteState(id, state, generation) {
     n.generation = generation;
   }
   if (n.state === state) return;
+  if (inlineNoteID === id) inlineNoteID = null;
   if (n.statusTimer) clearTimeout(n.statusTimer);
   if (n.statusAnimation) n.statusAnimation.cancel();
   n.statusToken = (n.statusToken || 0) + 1;
@@ -1050,6 +1074,8 @@ function nativeSend(payload) {
   window.webkit?.messageHandlers?.rabbitNotes?.postMessage(payload);
 }
 window.rabbitNativeEvent = function(event) {
+  if (event.event === 'inlineNote') { showInlineNote(event.id); return; }
+  if (event.event === 'inlineNoteClosed') { closeInlineNote(event.id); return; }
   const enc = $('[data-step="enc"]'), snd = $('[data-step="send"]');
   if (event.event === 'created') {
     const n = addNote({ id: event.id, native: true, from: 'out', ttl: pendingNoteMeta?.ttl || '24 h', password: !!pendingNoteMeta?.password, fresh: true });

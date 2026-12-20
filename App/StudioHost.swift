@@ -42,6 +42,8 @@ final class StudioBridge: ObservableObject {
     @Published private(set) var torStatus: String = TorConnectionState.disconnected.statusText
     weak var webView: WKWebView?
     @Published var reader: StudioReaderRoute?
+    @Published var noteFrame: CGRect = .zero
+    @Published var noteViewport: CGRect = .zero
     @Published var showIdentitySheet = false
     private struct NoteEntry {
         var url: URL?
@@ -49,6 +51,8 @@ final class StudioBridge: ObservableObject {
         var generation: UInt64 = 0
         var inFlight = false
         var terminal = false
+        var opened = false
+        var uncertain = false
     }
     private var notes: [String: NoteEntry] = [:]
     private var pendingCreate = false
@@ -237,6 +241,15 @@ final class StudioBridge: ObservableObject {
         guard let payload = message.body as? [String: Any],
               let action = payload["action"] as? String else { return }
         switch action {
+        case "noteFrame":
+            guard let id = payload["id"] as? String, reader?.id == id,
+                  let x = payload["x"] as? Double, let y = payload["y"] as? Double,
+                  let width = payload["width"] as? Double, let height = payload["height"] as? Double,
+                  let top = payload["top"] as? Double, let bottom = payload["bottom"] as? Double,
+                  [x, y, width, height, top, bottom].allSatisfy({ $0.isFinite }),
+                  width > 0, height > 0 else { return }
+            noteFrame = CGRect(x: x, y: y, width: width, height: height)
+            noteViewport = CGRect(x: 0, y: top, width: webView?.bounds.width ?? CGFloat(width), height: max(0, bottom - top))
         case "create":
             guard !pendingCreate, let text = payload["text"] as? String,
                   let ttlRaw = payload["ttl"] as? String,
@@ -259,7 +272,7 @@ final class StudioBridge: ObservableObject {
                 }
             }
         case "open":
-            guard let id = payload["id"] as? String, reader == nil,
+            guard DevUnlock.enabled, let id = payload["id"] as? String, reader == nil,
                   var note = notes[id], let url = note.url,
                   !note.inFlight, !note.terminal else { return }
             note.generation &+= 1
@@ -267,6 +280,8 @@ final class StudioBridge: ObservableObject {
             notes[id] = note
             activeReaderID = id
             reader = StudioReaderRoute(id: id, url: url, generation: note.generation)
+            noteFrame = .zero
+            send(["event": "inlineNote", "id": id])
         case "revoke":
             guard let id = payload["id"] as? String, reader?.id != id,
                   var note = notes[id], let fragment = note.revoke,
@@ -396,9 +411,7 @@ final class StudioBridge: ObservableObject {
     func reportScreenshot() {
         guard chatActive else { return }
         pushRelay(["event": "systemNotice", "notice": SystemNotice.screenshot.rawValue, "own": true])
-        // The self-test contact is a loopback, and the notice is let through to it on purpose: it is the
-        // only way to see the envelope travel the real E2EE path with a single phone. The chat then
-        // shows both lines, your own and the one that came back.
+        // A loopback receipt is consumed without adding another visible notice.
         guard let peer = ContactStore.shared.activeContact else { return }
         let startFingerprint = IdentityManager.shared.ownFingerprint
         Task {
@@ -416,8 +429,7 @@ final class StudioBridge: ObservableObject {
             } catch {
                 // A notice that cannot be delivered is not worth an error in the user's face; the local
                 // line in their own flow already told them what happened.
-                pushRelay(["event": "systemNotice", "notice": SystemNotice.screenshot.rawValue,
-                           "own": true, "undelivered": true])
+                // The original local notice remains; a failed delivery must not append a second row.
             }
         }
     }
@@ -425,6 +437,7 @@ final class StudioBridge: ObservableObject {
     /// Stealth Lock: the cover is already up, but the text would otherwise still be in the web view's
     /// DOM behind it. Called the moment the lock closes.
     func wipeChatDOM() {
+        readerDismissed()
         webView?.evaluateJavaScript("window.rabbitNativeWipeDOM && window.rabbitNativeWipeDOM();", completionHandler: nil)
     }
 
@@ -649,6 +662,7 @@ final class StudioBridge: ObservableObject {
         // ETAPP 14: a notice from the other side. The token decides which sentence the user reads; the
         // peer never supplies the wording.
         if opened.kind == "system", let raw = opened.text, let notice = SystemNotice(rawValue: raw) {
+            if notice == .screenshot && contact.isSelfTest == true { return true }
             pushRelay(["event": "systemNotice", "notice": notice.rawValue, "own": false,
                        "envelopeID": opened.envelopeID, "senderID": contact.id, "senderName": contact.name])
             return true
@@ -822,26 +836,37 @@ final class StudioBridge: ObservableObject {
               note.inFlight, !note.terminal, activeReaderID == id else { return }
         switch outcome {
         case .opened:
+            note.opened = true
             note.terminal = true
             note.inFlight = false
             note.url = nil
             note.revoke = nil
             notes[id] = note
-            send(["event": "status", "id": id, "status": "opened", "generation": generation])
+            // Keep the native card visible until the reader closes; plaintext never crosses the bridge.
         case .unavailable:
             note.terminal = true
             note.inFlight = false
             notes[id] = note
-            send(["event": "status", "id": id, "status": "unavailable", "generation": generation])
+            // Show the error in the native card until it is dismissed.
         case .uncertain:
             // Reader stays open until dismissal. Never permit a parallel revoke.
-            send(["event": "status", "id": id, "status": "uncertain", "generation": generation])
+            note.uncertain = true
+            notes[id] = note
         }
     }
 
     func readerDismissed() {
         guard let id = activeReaderID else { return }
         activeReaderID = nil
+        reader = nil
+        noteFrame = .zero
+        if let note = notes[id], note.terminal {
+            send(["event": "status", "id": id, "status": note.opened ? "opened" : "unavailable", "generation": note.generation])
+        } else if let note = notes[id], note.uncertain {
+            send(["event": "status", "id": id, "status": "uncertain", "generation": note.generation])
+        } else {
+            send(["event": "inlineNoteClosed", "id": id])
+        }
         guard var note = notes[id], note.inFlight else { return }
         note.inFlight = false
         notes[id] = note
@@ -912,8 +937,8 @@ struct StudioRoot: View {
             BurnCountdownOverlay()
         }
         .onAppear { installSecurityHandlers() }
-        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in blocked = UIScreen.main.isCaptured; bridge.captureBlocked = blocked; if blocked { bridge.purgeAllAudio() } }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in bridge.purgeAllAudio(); bridge.reportScreenshot() }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in blocked = UIScreen.main.isCaptured; bridge.captureBlocked = blocked; if blocked { bridge.readerDismissed(); bridge.purgeAllAudio() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in bridge.readerDismissed(); bridge.purgeAllAudio(); bridge.reportScreenshot() }
         .onChange(of: scenePhase) { _, phase in
             // The veil goes up first, before anything slower runs, because the snapshot is taken as the
             // phase changes rather than after it.
@@ -921,11 +946,11 @@ struct StudioRoot: View {
             // ETAPP 15: foreground only. Noise from a backgrounded app would be a beacon saying the
             // phone is still carrying it, which is the opposite of the point.
             CoverTrafficController.shared.setForeground(phase == .active)
-            if phase != .active { bridge.purgeAllAudio(); bridge.suspendTorTransport() } else if !lock.isLocked { bridge.startTorTransport() }
+            if phase != .active { bridge.readerDismissed(); bridge.purgeAllAudio(); bridge.suspendTorTransport() } else if !lock.isLocked { bridge.startTorTransport() }
         }
         .task { if !lock.isLocked && lock.onboardingCompleted { bridge.startTorTransport() } }
         .sheet(isPresented: $bridge.showIdentitySheet, onDismiss: { bridge.pushIdentityState() }) { IdentitySheetView(identity: .shared, store: store) }
-        .sheet(item: $bridge.reader, onDismiss: { bridge.readerDismissed() }) { route in NativeNoteReader(url: route.url) { outcome in bridge.outcome(route.id, generation: route.generation, outcome) } }
+
         .sheet(item: $bridge.contactCard) { route in NavigationStack { ContactCardView(contactID: route.id, presentedAsSheet: true) } }
         .sheet(isPresented: $bridge.showVoiceStudio) { NavigationStack { VoiceStudioView(bridge: bridge, presentedAsSheet: true) } }
         // ETAPP 16: temat läggs på hela trädet, låsskärmen och överläggen inräknade. nil betyder "följ
@@ -1128,6 +1153,24 @@ struct StudioChatScreen: View {
         // hemindikatorn med env(safe-area-inset-bottom), så fältet ligger kvar där det ska.
         StudioWebView(bridge: bridge)
             .background(StudioChatScreen.surface(dark: scheme == .dark))
+            .overlay(alignment: .topLeading) {
+                if let route = bridge.reader {
+                    NativeNoteReader(url: route.url, inline: true, onClose: { bridge.readerDismissed() }) { outcome in
+                        bridge.outcome(route.id, generation: route.generation, outcome)
+                    }
+                    .id(route.id)
+                    .frame(width: max(1, bridge.noteFrame.width), height: max(1, bridge.noteFrame.height))
+                    .background(Color(uiColor: .systemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                    .offset(x: bridge.noteFrame.minX, y: bridge.noteFrame.minY)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .mask(alignment: .topLeading) {
+                        Rectangle().frame(width: bridge.noteViewport.width, height: bridge.noteViewport.height)
+                            .offset(x: bridge.noteViewport.minX, y: bridge.noteViewport.minY)
+                    }
+                    .opacity(bridge.noteFrame.isEmpty ? 0 : 1)
+                }
+            }
             .overlay(alignment: .top) {
                 VStack(spacing: 12) {
                     if let phase = bridge.voicePhase {
@@ -1166,6 +1209,7 @@ struct StudioChatScreen: View {
             }
             .onChange(of: scheme) { _, now in bridge.setResolvedDark(now == .dark) }
             .onDisappear {
+                bridge.readerDismissed()
                 bridge.setChatActive(false)
                 bridge.setNativeVoiceCaptureVisible(false)
                 bridge.purgeAllAudio()

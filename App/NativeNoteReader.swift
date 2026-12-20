@@ -9,6 +9,8 @@ struct NativeNoteReader: View {
         case sealed, opening, retry(String, Date?), opened, terminal(String)
     }
     let url: URL
+    var inline = false
+    var onClose: (() -> Void)? = nil
     let onOutcome: (ReaderCardOutcome) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -23,12 +25,38 @@ struct NativeNoteReader: View {
     private var isOpened: Bool { if case .opened = phase { return true }; return false }
 
     var body: some View {
-        NavigationStack {
+        Group {
+            if inline { readerContent }
+            else { NavigationStack { readerContent } }
+        }
+        .task { if inline && !protectedNote { open() } }
+        .interactiveDismissDisabled(opening || isOpened)
+        .onDisappear { invalidate() }
+        .onChange(of: scenePhase) { _, value in
+            if value != .active {
+                invalidate()
+                if inline { onClose?() } else { dismiss() }
+            }
+        }
+        .privacySensitive()
+    }
+
+    private var readerContent: some View {
+        VStack(spacing: 0) {
+            if inline {
+                HStack {
+                    Text("Engångsanteckning").font(.headline)
+                    Spacer()
+                    Button(isOpened ? "Stäng och bränn" : "Stäng") { invalidate(); onClose?() }
+                }.padding(12)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if !inline {
                     Label("Rabbit/Notes", systemImage: "lock.shield")
                         .font(.title2.bold())
                     Text("Engångsanteckning").font(.headline)
+                    }
                     if !valid {
                         Text("Ofullständig eller ogiltig länk.")
                     } else {
@@ -68,20 +96,13 @@ struct NativeNoteReader: View {
             .navigationTitle("Engångsanteckning")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if !inline {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Stäng") { invalidate(); dismiss() }
                 }
+                }
             }
         }
-        .interactiveDismissDisabled(opening || isOpened)
-        .onDisappear { invalidate() }
-        .onChange(of: scenePhase) { _, value in
-            if value != .active {
-                invalidate()
-                dismiss()
-            }
-        }
-        .privacySensitive()
     }
 
     private func sealedControls(message: String?, until: Date?) -> some View {
