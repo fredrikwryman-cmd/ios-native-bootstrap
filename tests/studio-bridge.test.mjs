@@ -639,3 +639,37 @@ assert.ok(profileEditorSwift.includes('if showsPortrait {'));
 const nativeReader = read('App/NativeNoteReader.swift');
 assert.ok(nativeReader.includes('plaintext = ""') && nativeReader.includes('.onDisappear { invalidate() }'));
 assert.ok(nativeReader.includes('if inline && !protectedNote { open() }'));
+
+// Keyboard placement: the native host already moves/resizes the web view.
+{
+  const kbSource = cut('/* RABBIT RELAY: Keyboard state sync', "$$('#ttl button')");
+  const listeners = {};
+  const states = [];
+  let insets = 0;
+  const msg = { addEventListener(name, fn) { listeners[name] = fn; } };
+  const vv = { height: 800, offsetTop: 0, addEventListener(name, fn) { listeners[name] = fn; } };
+  const composer = {
+    classList: { toggle(name, active) { assert.equal(name, 'kb-open'); states.push(active); } },
+    addEventListener() {},
+    style: new Proxy({}, { set() { throw new Error('keyboard must not translate composer'); } })
+  };
+  const context = { composer, msg, window: { innerHeight: 800, visualViewport: vv },
+    document: { activeElement: null }, syncChatInset() { insets++; }, setTimeout(fn) { fn(); } };
+  vm.runInNewContext(kbSource, context);
+  context.document.activeElement = msg;
+  listeners.focus();
+  vv.height = 450;
+  listeners.resize();
+  context.document.activeElement = null;
+  listeners.blur();
+  vv.height = 800;
+  listeners.resize();
+  assert.deepEqual(states, [true, true, true, false]);
+  assert.equal(insets, 4);
+  assert.match(html, /width:83\.7209%!important/);
+  assert.match(html, /width:91\.7548%!important/);
+  assert.match(html, /margin-bottom:46\.17px!important/);
+  assert.match(html, /\.composer\.kb-open\{[^}]*margin-bottom:12px!important/);
+  assert.ok(html.includes("'Hemlig anteckning…'"), 'shortened note placeholder');
+  assert.ok(!html.includes("'Skriv en hemlig anteckning…'"), 'old clipped placeholder removed');
+}
