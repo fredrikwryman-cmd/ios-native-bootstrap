@@ -18,7 +18,7 @@ struct StealthLockTests {
         return UnlockGesture(points: down + across)!
     }
 
-    static func main() throws {
+    @MainActor static func main() throws {
         // ---------- the gesture itself ----------
 
         precondition(topRow().cells == [0, 1, 2, 5, 8],
@@ -955,6 +955,28 @@ struct StealthLockTests {
         precondition(BurnCountdown.showsRing(elapsed: 1.0), "FAIL: ringen ska synas under hallningen")
         precondition(abs(BurnCountdown.ringProgress(elapsed: BurnCountdown.total) - 1.0) < 0.001,
                      "FAIL: ringen ska vara full vid noll")
+
+        // ---------- ETAPP 19: biljetten och Voice Memo-kortet ----------
+        let ownTicket = NoteTicketMetadata(id: "own", title: "Egen anteckning", sentAtText: "12:00",
+                                           validForText: "24 TIM", statusText: "FÖRSEGLAD",
+                                           isOwnOutgoing: true, isBurned: false)
+        let unlockedTicket = FoldInHalfNoteTicketView(metadata: ownTicket, devUnlockEnabled: true) { nil }
+        let lockedTicket = FoldInHalfNoteTicketView(metadata: ownTicket, devUnlockEnabled: false) { nil }
+        precondition(unlockedTicket.canOpenTicket, "FAIL: DevUnlock ska tillata egensand anteckning")
+        precondition(!lockedTicket.canOpenTicket, "FAIL: egensand anteckning ska blockeras nar DevUnlock ar av")
+        let receivedTicket = NoteTicketMetadata(id: "in", title: "Mottagen", sentAtText: "12:00",
+                                                validForText: "24 TIM", statusText: "FÖRSEGLAD",
+                                                isOwnOutgoing: false, isBurned: false)
+        precondition(FoldInHalfNoteTicketView(metadata: receivedTicket, devUnlockEnabled: false) { nil }.canOpenTicket,
+                     "FAIL: mottagen anteckning ska inte paverkas av DevUnlock")
+
+        let arbitrarySamples = (0..<113).map { CGFloat($0 % 17) / 16 }
+        let normalizedBars = VoiceMemoCaptureCardView.compressSamples(arbitrarySamples)
+        precondition(normalizedBars.count == 30, "FAIL: godtycklig sampellangd ska komprimeras till 30 staplar")
+        precondition(normalizedBars.allSatisfy { (0.12...1.0).contains($0) },
+                     "FAIL: komprimerade staplar ska ligga mellan 0,12 och 1,0")
+        precondition(VoiceMemoCaptureCardView.compressSamples([]) == Array(repeating: 0.12, count: 30),
+                     "FAIL: tom sampling ska ge 30 minsta normaliserade staplar")
 
 
         // Bekraftelsen star kvar en halv sekund och slapper sedan. Blir den noll ser anvandaren aldrig att

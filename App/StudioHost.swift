@@ -42,10 +42,13 @@ final class StudioBridge: ObservableObject {
     @Published private(set) var torStatus: String = TorConnectionState.disconnected.statusText
     weak var webView: WKWebView?
     @Published var reader: StudioReaderRoute?
+    @Published var activeTicket: ActiveNoteTicket?
     @Published var showIdentitySheet = false
     private struct NoteEntry {
         var url: URL?
         var revoke: String?
+        var expiresAt: Date?
+        var createdAt = Date()
         var generation: UInt64 = 0
         var inFlight = false
         var terminal = false
@@ -59,11 +62,159 @@ final class StudioBridge: ObservableObject {
     private var audioStarting = false
     private var audioReady = false
     private var audioCancelled = false
+    @Published private(set) var voicePhase: VoiceMemoCapturePhase?
+    @Published private(set) var voiceElapsedSeconds: Double = 0
+    @Published private(set) var voiceLiveSamples: [CGFloat] = []
+    @Published private(set) var voiceSelectedFilter = "Dimma"
+    @Published private(set) var voiceClipID: String?
+    @Published private(set) var voiceClipDuration: Double = 0
+    @Published private(set) var voiceIsPlaying = false
+    @Published private(set) var voicePlaybackProgress: Double = 0
+    private var voicePeak: Float = 0
+    private var voiceRecordingStartedAt: Date?
+    private var voiceSampler: Timer?
+    private var voicePlaybackTimer: Timer?
+    private var voicePlaybackStartedAt: Date?
+    private var voicePlaybackStartProgress: Double = 0
     @Published var captureBlocked = UIScreen.main.isCaptured
     init() {
         audio.onLevel = { [weak self] rms in
             self?.send(["event": "audioLevel", "rms": Double(rms)])
+            self?.receiveVoiceLevel(rms)
         }
+    }
+
+    private func receiveVoiceLevel(_ rms: Float) {
+        guard voicePhase == .recording else { return }
+        voicePeak = max(voicePeak, rms)
+    }
+
+    private func beginVoicePresentation(profile: AudioEgressGate.Profile) {
+        voiceSelectedFilter = Self.voiceFilterTitle(profile)
+        voicePhase = .recording
+        voiceElapsedSeconds = 0
+        voiceLiveSamples.removeAll(keepingCapacity: true)
+        voicePeak = 0
+        let started = Date()
+        voiceRecordingStartedAt = started
+        voiceSampler?.invalidate()
+        let timer = Timer(timeInterval: 1.0 / 12.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.voicePhase == .recording else { return }
+                let normalized = max(0.08, min(1.0, sqrt(max(0, self.voicePeak)) * 1.6))
+                self.voiceLiveSamples.append(CGFloat(normalized))
+                self.voicePeak = 0
+                self.voiceElapsedSeconds = Date().timeIntervalSince(started)
+            }
+        }
+        voiceSampler = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func finishVoicePresentation(clipID: String, clip: AudioPipeline.Clip) {
+        voiceSampler?.invalidate()
+        voiceSampler = nil
+        voiceElapsedSeconds = Double(clip.samples.count) / max(clip.rate, 1)
+        voiceClipDuration = voiceElapsedSeconds
+        voiceClipID = clipID
+        voiceSelectedFilter = Self.voiceFilterTitle(clip.profile)
+        voicePhase = .review
+        voiceIsPlaying = false
+        voicePlaybackProgress = 0
+    }
+
+    private static func voiceFilterTitle(_ profile: AudioEgressGate.Profile) -> String {
+        switch profile {
+        case .vind: return "Vind"
+        case .radio: return "Radio"
+        case .skugga: return "Skugga"
+        case .dimma: return "Dimma"
+        case .ren: return "Ren"
+        }
+    }
+
+    private func clearVoicePresentation() {
+        voiceSampler?.invalidate()
+        voiceSampler = nil
+        voicePlaybackTimer?.invalidate()
+        voicePlaybackTimer = nil
+        voiceRecordingStartedAt = nil
+        voicePlaybackStartedAt = nil
+        voicePhase = nil
+        voiceElapsedSeconds = 0
+        voiceLiveSamples.removeAll(keepingCapacity: false)
+        voiceClipID = nil
+        voiceClipDuration = 0
+        voiceIsPlaying = false
+        voicePlaybackProgress = 0
+        voicePeak = 0
+    }
+
+    func selectVoiceFilter(_ title: String) {
+        let raw: String
+        switch title {
+        case "Vind": raw = "vind"
+        case "Radio": raw = "radio"
+        case "Skugga": raw = "skugga"
+        case "Dimma": raw = "dimma"
+        case "Ren": raw = "ren"
+        default: return
+        }
+        voiceSelectedFilter = title
+        webView?.evaluateJavaScript("window.rabbitNativeSelectVoiceFilter && window.rabbitNativeSelectVoiceFilter('\\(raw)');", completionHandler: nil)
+    }
+
+    func stopVoiceRecording() {
+        webView?.evaluateJavaScript("window.rabbitNativeStopRecording && window.rabbitNativeStopRecording();", completionHandler: nil)
+    }
+
+    func toggleVoicePlayback() {
+        webView?.evaluateJavaScript("window.rabbitNativeVoiceCardAction && window.rabbitNativeVoiceCardAction('playback');", completionHandler: nil)
+    }
+
+    func discardVoiceClip() {
+        webView?.evaluateJavaScript("window.rabbitNativeVoiceCardAction && window.rabbitNativeVoiceCardAction('discard');", completionHandler: nil)
+    }
+
+    func sendVoiceClip() {
+        webView?.evaluateJavaScript("window.rabbitNativeVoiceCardAction && window.rabbitNativeVoiceCardAction('send');", completionHandler: nil)
+    }
+
+    func scrubVoiceClip(to fraction: Double) {
+        voicePlaybackProgress = max(0, min(1, fraction))
+        voicePlaybackTimer?.invalidate()
+        voicePlaybackTimer = nil
+        voicePlaybackStartedAt = nil
+        voiceIsPlaying = false
+        webView?.evaluateJavaScript("window.rabbitNativeVoiceCardAction && window.rabbitNativeVoiceCardAction('scrub', \(voicePlaybackProgress));", completionHandler: nil)
+    }
+
+    private func startVoicePlaybackProgress(from fraction: Double = 0) {
+        voicePlaybackTimer?.invalidate()
+        voicePlaybackStartProgress = max(0, min(1, fraction))
+        voicePlaybackProgress = voicePlaybackStartProgress
+        voicePlaybackStartedAt = Date()
+        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let started = self.voicePlaybackStartedAt,
+                      self.voiceClipDuration > 0 else { return }
+                let next = self.voicePlaybackStartProgress + Date().timeIntervalSince(started) / self.voiceClipDuration
+                if next >= 1 {
+                    self.voicePlaybackProgress = 1
+                    self.voiceIsPlaying = false
+                    self.voicePlaybackStartedAt = nil
+                    self.voicePlaybackTimer?.invalidate()
+                    self.voicePlaybackTimer = nil
+                    self.send(["event": "audioProgress", "progress": 1])
+                    self.send(["event": "audioStopped"])
+                } else {
+                    self.voicePlaybackProgress = next
+                    self.send(["event": "audioProgress", "progress": next])
+                }
+            }
+        }
+        voicePlaybackTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
     private func receipt() -> String {
         let digest = SHA256.hash(data: Data(UUID().uuidString.utf8))
@@ -73,6 +224,7 @@ final class StudioBridge: ObservableObject {
         audioGeneration &+= 1
         audioStarting = false; audioReady = false; audioCancelled = true
         audio.cancel()
+        clearVoicePresentation()
         for id in Array(clips.keys) {
             if var clip = clips.removeValue(forKey: id) { clip.zeroize() }
         }
@@ -101,7 +253,8 @@ final class StudioBridge: ObservableObject {
                 do {
                     let result = try await NativeNotesAPI.create(text: text, password: protected ? password : nil, ttl: ttl)
                     let id = UUID().uuidString
-                    notes[id] = NoteEntry(url: result.readURL, revoke: result.revokeFragment)
+                    notes[id] = NoteEntry(url: result.readURL, revoke: result.revokeFragment,
+                                          expiresAt: result.expiresAt)
                     send(["event": "created", "id": id, "expiresAt": result.expiresAt.timeIntervalSince1970])
                 } catch NotesAPIError.rejected(let status) {
                     send(["event": "createError", "message": "Servern avvisade anteckningen (HTTP \(status))."])
@@ -110,16 +263,26 @@ final class StudioBridge: ObservableObject {
                 }
             }
         case "open":
-            guard let id = payload["id"] as? String, reader == nil,
+            guard let id = payload["id"] as? String, reader == nil, activeTicket == nil,
                   var note = notes[id], let url = note.url,
                   !note.inFlight, !note.terminal else { return }
             note.generation &+= 1
             note.inFlight = true
             notes[id] = note
             activeReaderID = id
-            reader = StudioReaderRoute(id: id, url: url, generation: note.generation)
+            let metadata = NoteTicketMetadata(
+                id: id,
+                title: "Hemlig anteckning",
+                sentAtText: note.createdAt.formatted(date: .omitted, time: .shortened),
+                validForText: note.expiresAt.map { Self.ticketValidity($0.timeIntervalSinceNow) } ?? "—",
+                statusText: note.terminal ? "FÖRBRUKAD" : "FÖRSEGLAD",
+                isOwnOutgoing: true,
+                isBurned: note.terminal
+            )
+            activeTicket = ActiveNoteTicket(id: id, url: url, generation: note.generation,
+                                            metadata: metadata, requiresPassword: (try? NativeNotesAPI.requiresPassword(url)) == true)
         case "revoke":
-            guard let id = payload["id"] as? String, reader?.id != id,
+            guard let id = payload["id"] as? String, reader?.id != id, activeTicket?.id != id,
                   var note = notes[id], let fragment = note.revoke,
                   !note.inFlight, !note.terminal else { return }
             note.generation &+= 1
@@ -190,6 +353,11 @@ final class StudioBridge: ObservableObject {
     func setResolvedDark(_ dark: Bool) {
         resolvedDark = dark
         pushTheme(dark: dark)
+    }
+
+    func setNativeVoiceCaptureVisible(_ visible: Bool) {
+        let value = visible ? "true" : "false"
+        webView?.evaluateJavaScript("document.body.classList.toggle('native-voice-capture', \(value));", completionHandler: nil)
     }
 
     /// ETAPP 16: webbvyn kan inte be om "följ iOS" själv, så den får det redan upplösta värdet. Skickas
@@ -329,6 +497,7 @@ final class StudioBridge: ObservableObject {
                 pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Röstklippet saknas eller har rensats."])
                 return
             }
+            if voiceClipID == clipID { clearVoicePresentation() }
             defer { clip.zeroize() }
             guard IdentityManager.shared.ownFingerprint == startFingerprint else {
                 pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
@@ -558,6 +727,7 @@ final class StudioBridge: ObservableObject {
             guard !captureBlocked, !audioStarting, !audioReady else { return }
             guard let raw = payload["profile"] as? String,
                   let selected = AudioEgressGate.Profile(rawValue: raw) else { return }
+            beginVoicePresentation(profile: selected)
             audioGeneration &+= 1
             let attempt = audioGeneration
             audioCancelled = false
@@ -576,6 +746,7 @@ final class StudioBridge: ObservableObject {
                     audio.cancel()
                     audioStarting = false
                     audioReady = false
+                    clearVoicePresentation()
                     send(["event": "audioError", "message": "Mikrofonen kunde inte startas. Kontrollera mikrofonbehörigheten."])
                 }
             }
@@ -585,12 +756,14 @@ final class StudioBridge: ObservableObject {
             audioStarting = false
             audioReady = false
             audio.cancel()
+            clearVoicePresentation()
             send(["event": "audioCancelled", "receipt": receipt()])
         case "stopAndCommitRecording":
             guard audioReady, !audioCancelled, !audioStarting else {
                 audioGeneration &+= 1
                 audio.cancel()
                 audioReady = false
+                clearVoicePresentation()
                 send(["event": "audioError", "message": "Inspelningen är inte klar. Försök igen."])
                 return
             }
@@ -599,10 +772,12 @@ final class StudioBridge: ObservableObject {
                 let id = UUID().uuidString
                 clips[id] = clip
                 audioReady = false
+                finishVoicePresentation(clipID: id, clip: clip)
                 send(["event": "audioCommitted", "clipId": id, "profile": clip.profile.rawValue,
                       "duration": Double(clip.samples.count) / clip.rate])
             } catch {
                 audioReady = false
+                clearVoicePresentation()
                 send(["event": "audioError", "message": "Inget verifierat röstljud kunde sparas."])
             }
         case "discardClip":
@@ -610,11 +785,18 @@ final class StudioBridge: ObservableObject {
                   var clip = clips.removeValue(forKey: id) else { return }
             audio.stopPlayback()
             clip.zeroize()
+            if voiceClipID == id { clearVoicePresentation() }
             send(["event": "audioDiscarded", "clipId": id, "receipt": receipt()])
         case "playVoiceClip":
             guard !captureBlocked, let id = payload["clipId"] as? String, let clip = clips[id] else { return }
             do {
-                try audio.play(clip)
+                let requested = max(0, min(1, payload["progress"] as? Double ?? 0))
+                let start = requested >= 1 ? 0 : requested
+                try audio.play(clip, from: start)
+                if voiceClipID == id {
+                    voiceIsPlaying = true
+                    startVoicePlaybackProgress(from: start)
+                }
                 send(["event": "audioPlaying", "clipId": id])
             } catch {
                 audio.stopPlayback()
@@ -622,11 +804,28 @@ final class StudioBridge: ObservableObject {
             }
         case "stopVoiceClip":
             audio.stopPlayback()
+            if voiceClipID != nil {
+                voiceIsPlaying = false
+                voicePlaybackTimer?.invalidate()
+                voicePlaybackTimer = nil
+                voicePlaybackStartedAt = nil
+            }
             send(["event": "audioStopped"])
+        case "scrubVoiceClip":
+            guard let id = payload["clipId"] as? String, clips[id] != nil,
+                  voiceClipID == id else { return }
+            audio.stopPlayback()
+            let progress = max(0, min(1, payload["progress"] as? Double ?? 0))
+            voicePlaybackTimer?.invalidate()
+            voicePlaybackTimer = nil
+            voicePlaybackStartedAt = nil
+            voicePlaybackProgress = progress
+            voiceIsPlaying = false
         case "purgeVoiceClip":
             // ETAPP 14: a burned voice message must go from RAM too, not only from the DOM.
             guard let id = payload["clipId"] as? String else { return }
             if var clip = clips.removeValue(forKey: id) { clip.zeroize() }
+            if voiceClipID == id { clearVoicePresentation() }
             audio.stopPlayback()
         default: break
         }
@@ -652,6 +851,45 @@ final class StudioBridge: ObservableObject {
             // Reader stays open until dismissal. Never permit a parallel revoke.
             send(["event": "status", "id": id, "status": "uncertain", "generation": generation])
         }
+    }
+
+    private static func ticketValidity(_ remaining: TimeInterval) -> String {
+        guard remaining > 0 else { return "UTGÅNGEN" }
+        let minutes = Int(remaining / 60)
+        if minutes < 60 { return "\(max(1, minutes)) MIN" }
+        let hours = minutes / 60
+        return "\(hours) TIM"
+    }
+
+    func decryptAndOpenTicket(id: String, generation: UInt64, password: String) async -> String? {
+        guard activeTicket?.id == id, activeTicket?.generation == generation,
+              let note = notes[id], note.generation == generation, note.inFlight,
+              let url = note.url else { return nil }
+        let result = await NativeNotesAPI.open(url, password: password)
+        guard activeTicket?.id == id, activeTicket?.generation == generation else { return nil }
+        switch result {
+        case .opened(let text):
+            outcome(id, generation: generation, .opened)
+            return text
+        case .wrongPasswordOrUnavailable:
+            return nil
+        case .unavailable:
+            outcome(id, generation: generation, .unavailable)
+            return nil
+        case .rateLimited, .unconfirmed:
+            outcome(id, generation: generation, .uncertain)
+            return nil
+        }
+    }
+
+    func closeTicket() {
+        guard let ticket = activeTicket else { return }
+        if var note = notes[ticket.id], note.generation == ticket.generation, note.inFlight {
+            note.inFlight = false
+            notes[ticket.id] = note
+        }
+        activeTicket = nil
+        activeReaderID = nil
     }
 
     func readerDismissed() {
@@ -696,6 +934,14 @@ struct StudioReaderRoute: Identifiable {
     let generation: UInt64
 }
 
+struct ActiveNoteTicket: Identifiable {
+    let id: String
+    let url: URL
+    let generation: UInt64
+    let metadata: NoteTicketMetadata
+    let requiresPassword: Bool
+}
+
 struct StudioRoot: View {
     enum Tab: Hashable { case chats, notes, identity, settings }
     @State private var selectedTab: Tab = .chats
@@ -727,8 +973,8 @@ struct StudioRoot: View {
             BurnCountdownOverlay()
         }
         .onAppear { installSecurityHandlers() }
-        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in blocked = UIScreen.main.isCaptured; bridge.captureBlocked = blocked; if blocked { bridge.purgeAllAudio() } }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in bridge.purgeAllAudio(); bridge.reportScreenshot() }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in blocked = UIScreen.main.isCaptured; bridge.captureBlocked = blocked; if blocked { bridge.closeTicket(); bridge.purgeAllAudio() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in bridge.closeTicket(); bridge.purgeAllAudio(); bridge.reportScreenshot() }
         .onChange(of: scenePhase) { _, phase in
             // The veil goes up first, before anything slower runs, because the snapshot is taken as the
             // phase changes rather than after it.
@@ -736,7 +982,7 @@ struct StudioRoot: View {
             // ETAPP 15: foreground only. Noise from a backgrounded app would be a beacon saying the
             // phone is still carrying it, which is the opposite of the point.
             CoverTrafficController.shared.setForeground(phase == .active)
-            if phase != .active { bridge.purgeAllAudio(); bridge.suspendTorTransport() } else if !lock.isLocked { bridge.startTorTransport() }
+            if phase != .active { bridge.closeTicket(); bridge.purgeAllAudio(); bridge.suspendTorTransport() } else if !lock.isLocked { bridge.startTorTransport() }
         }
         .task { if !lock.isLocked && lock.onboardingCompleted { bridge.startTorTransport() } }
         .sheet(isPresented: $bridge.showIdentitySheet, onDismiss: { bridge.pushIdentityState() }) { IdentitySheetView(identity: .shared, store: store) }
@@ -784,6 +1030,7 @@ struct StudioRoot: View {
             CoverTrafficController.shared.setUnlocked(false)
             // The DOM goes first: it is the only place a message is still readable once the cover is up.
             bridge.wipeChatDOM()
+            bridge.closeTicket()
             bridge.purgeAllAudio()
             bridge.suspendTorTransport()
             dropInbox.purge()
@@ -801,6 +1048,7 @@ struct StudioRoot: View {
             CoverTrafficController.shared.reset()
             CoverTrafficController.shared.setPairedDestination(false)
             bridge.wipeChatDOM()
+            bridge.closeTicket()
             bridge.purgeAllAudio()
             dropInbox.purge()
             ContactStore.shared.wipeAll()
@@ -857,6 +1105,7 @@ private struct StudioWebView: UIViewRepresentable {
         }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             bridge.pushIdentityState()
+            bridge.setNativeVoiceCaptureVisible(true)
             // Innan sidan vet något annat ritar den sitt standardtema. Det här är det första den får
             // veta om användarens val, så det måste ske direkt när dokumentet är klart.
             bridge.pushTheme(dark: bridge.resolvedDark)
@@ -927,6 +1176,7 @@ struct StudioChatScreen: View {
     /// Det faktiska läget efter preferredColorScheme, inte valet: "Följ iOS" ska ge samma färg här som
     /// i webbvyn, och det är bara det upplösta värdet som vet vilken.
     @Environment(\.colorScheme) private var scheme
+    @State private var ticketPassword = ""
 
     /// Samma färg som sidans chattyta, --chat i index.html. Står här för att den ligger bakom en
     /// genomskinlig webbvy: varje avvikelse syns som en kant.
@@ -942,6 +1192,60 @@ struct StudioChatScreen: View {
         // hemindikatorn med env(safe-area-inset-bottom), så fältet ligger kvar där det ska.
         StudioWebView(bridge: bridge)
             .background(StudioChatScreen.surface(dark: scheme == .dark))
+            .overlay(alignment: .top) {
+                VStack(spacing: 12) {
+                    if let ticket = bridge.activeTicket {
+                        VStack(spacing: 7) {
+                            if ticket.requiresPassword {
+                                SecureField("Lösenord", text: $ticketPassword)
+                                    .textContentType(.none)
+                                    .autocorrectionDisabled()
+                                    .textInputAutocapitalization(.never)
+                                    .padding(.horizontal, 12).padding(.vertical, 9)
+                                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                                    .frame(maxWidth: 280)
+                            }
+                            FoldInHalfNoteTicketView(metadata: ticket.metadata,
+                                                     devUnlockEnabled: DevUnlock.enabled) {
+                                let text = await bridge.decryptAndOpenTicket(id: ticket.id,
+                                                                             generation: ticket.generation,
+                                                                             password: ticketPassword)
+                                ticketPassword = ""
+                                return text
+                            }
+                            Button("Stäng anteckning") { bridge.closeTicket() }
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.9))
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .background(.black.opacity(0.55), in: Capsule())
+                        }
+                    }
+                    if let phase = bridge.voicePhase {
+                        VoiceMemoCaptureCardView(
+                            phase: phase,
+                            elapsedSeconds: bridge.voiceElapsedSeconds,
+                            liveSamples: bridge.voiceLiveSamples,
+                            isPlayingBack: bridge.voiceIsPlaying,
+                            playbackProgress: bridge.voicePlaybackProgress,
+                            availableVoiceFilters: ["Vind", "Radio", "Skugga", "Dimma", "Ren"],
+                            selectedVoiceFilter: bridge.voiceSelectedFilter,
+                            onSelectVoiceFilter: bridge.selectVoiceFilter,
+                            onStopRecording: bridge.stopVoiceRecording,
+                            onTogglePlayback: bridge.toggleVoicePlayback,
+                            onScrub: bridge.scrubVoiceClip,
+                            onDiscard: bridge.discardVoiceClip,
+                            onSend: bridge.sendVoiceClip
+                        )
+                        .frame(maxWidth: 340)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 112)
+                .animation(.spring(response: 0.35, dampingFraction: 0.82), value: bridge.voicePhase)
+                .animation(.spring(response: 0.35, dampingFraction: 0.82), value: bridge.activeTicket?.id)
+                .onChange(of: bridge.activeTicket?.id) { _, _ in ticketPassword = "" }
+            }
             .ignoresSafeArea(.container, edges: .bottom)
             .toolbar(.hidden, for: .navigationBar)
             .toolbar(.hidden, for: .tabBar)
@@ -953,6 +1257,12 @@ struct StudioChatScreen: View {
                 bridge.setResolvedDark(scheme == .dark)
             }
             .onChange(of: scheme) { _, now in bridge.setResolvedDark(now == .dark) }
-            .onDisappear { bridge.setChatActive(false); bridge.purgeAllAudio() }
+            .onDisappear {
+                bridge.setChatActive(false)
+                bridge.setNativeVoiceCaptureVisible(false)
+                bridge.closeTicket()
+                ticketPassword = ""
+                bridge.purgeAllAudio()
+            }
     }
 }

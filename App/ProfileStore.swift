@@ -167,11 +167,10 @@ struct Profile: Codable, Equatable {
     }
 }
 
-/// The shipped avatar set. The names are what the asset catalog is expected to contain; anything that
-/// is not there yet falls back to a drawn placeholder keyed off the same index, so the set works with
-/// nought images in the catalog and grows to thirty by dropping files in with these names.
+/// The shipped avatar set. Missing catalog entries fall back to a drawn placeholder keyed off the same
+/// index. The 80 bundled image assets are read only for avatar tiles SwiftUI brings into view.
 enum BuiltInAvatars {
-    static let count = 24
+    static let count = 80
     static func name(_ index: Int) -> String { String(format: "avatar-%02d", (index % count) + 1) }
     static func randomIndex() -> Int { Int.random(in: 0..<count) }
 
