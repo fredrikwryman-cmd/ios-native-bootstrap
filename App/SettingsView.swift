@@ -26,7 +26,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("Profil") {
-                    ProfileEditor(profiles: profiles, alias: $alias, showsAlias: false, showsPortrait: false)
+                    ProfileEditor(profiles: profiles, alias: $alias, showsAlias: false, showsPortrait: false, showsAvatarActions: false)
                         .padding(.vertical, 6)
                 }
 
