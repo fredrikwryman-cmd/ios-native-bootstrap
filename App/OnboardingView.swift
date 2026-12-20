@@ -221,17 +221,20 @@ struct ProfileEditor: View {
     @Binding var alias: String
     var dark = false
     var showsAlias = true
+    var showsPortrait = true
 
     @State private var picked: PhotosPickerItem?
     @State private var problem: String?
 
     var body: some View {
         VStack(spacing: 18) {
+            if showsPortrait {
             AvatarView(avatar: profiles.profile.avatar,
                        initial: alias.isEmpty ? "?" : alias,
                        side: 96,
                        generation: profiles.avatarGeneration,
                        showsOnlineDot: profiles.profile.showsOnlineStatus)
+            }
 
             HStack(spacing: 10) {
                 PhotosPicker(selection: $picked, matching: .images, photoLibrary: .shared()) {

@@ -14,40 +14,45 @@ struct VoiceStudioView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Form {
-            Section {
-                ForEach(AudioEgressGate.Profile.allCases, id: \.rawValue) { profile in
-                    Button { model.select(profile) } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(VoiceStudioModel.title(profile)).foregroundStyle(.primary)
-                                Text(VoiceStudioModel.blurb(profile)).font(.caption).foregroundStyle(.secondary)
+        GeometryReader { geometry in
+            VStack(spacing: 16) {
+                VStack(spacing: 0) {
+                    ForEach(AudioEgressGate.Profile.allCases, id: \.rawValue) { profile in
+                        Button { model.select(profile) } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(VoiceStudioModel.title(profile)).foregroundStyle(.primary)
+                                    Text(VoiceStudioModel.blurb(profile)).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if model.profile == profile { Image(systemName: "checkmark").foregroundStyle(.green) }
                             }
-                            Spacer()
-                            if model.profile == profile {
-                                Image(systemName: "checkmark").foregroundStyle(.green)
-                            }
-                        }
+                            .padding(.horizontal, 16)
+                            .frame(maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        if profile != AudioEgressGate.Profile.allCases.last { Divider().padding(.leading, 16) }
                     }
                 }
-            } header: { Text("Röstprofil") }
-            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
-
-            Section {
-                // ETAPP 16: hela inspelningen och förhandslyssningen ligger i widgeten. Raderingen står
-                // kvar som en egen rad, eftersom en knapp som nollställer ljudbufferten inte ska vara
-                // något man råkar svepa fram.
-                VoiceMemoWidget(model: model)
-                    .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 4, trailing: 8))
-                if model.hasClip {
+                .frame(height: max(220, geometry.size.height * 0.46))
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
+                VStack {
+                    Spacer(minLength: 0)
+                    VoiceMemoWidget(model: model)
+                    Spacer(minLength: 0)
                     Button("Radera testklippet", role: .destructive) { model.discard() }
+                        .opacity(model.hasClip ? 1 : 0)
+                        .disabled(!model.hasClip)
+                        .padding(.bottom, 12)
                 }
-            } header: { Text("Testfras") }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
         }
+        .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("Röstskyddsstudio")
         .navigationBarTitleDisplayMode(.inline)
-        .listStyle(.insetGrouped)
-        .scrollBounceBehavior(.basedOnSize)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { BurnButton() }
             if presentedAsSheet { ToolbarItem(placement: .topBarTrailing) { Button("Klar") { dismiss() } } }

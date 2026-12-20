@@ -20,6 +20,13 @@ struct IdentitySheetView: View {
         NavigationStack {
             List {
                 Section("Profil") {
+                    HStack {
+                        Spacer()
+                        AvatarView(avatar: profiles.profile.avatar, initial: profiles.profile.alias,
+                                   side: 96, generation: profiles.avatarGeneration,
+                                   showsOnlineDot: profiles.profile.showsOnlineStatus)
+                        Spacer()
+                    }.padding(.vertical, 12)
                     TextField("Visningsnamn (valfritt)", text: $profileAlias)
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
