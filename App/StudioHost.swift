@@ -42,13 +42,10 @@ final class StudioBridge: ObservableObject {
     @Published private(set) var torStatus: String = TorConnectionState.disconnected.statusText
     weak var webView: WKWebView?
     @Published var reader: StudioReaderRoute?
-    @Published var activeTicket: ActiveNoteTicket?
     @Published var showIdentitySheet = false
     private struct NoteEntry {
         var url: URL?
         var revoke: String?
-        var expiresAt: Date?
-        var createdAt = Date()
         var generation: UInt64 = 0
         var inFlight = false
         var terminal = false
@@ -253,8 +250,7 @@ final class StudioBridge: ObservableObject {
                 do {
                     let result = try await NativeNotesAPI.create(text: text, password: protected ? password : nil, ttl: ttl)
                     let id = UUID().uuidString
-                    notes[id] = NoteEntry(url: result.readURL, revoke: result.revokeFragment,
-                                          expiresAt: result.expiresAt)
+                    notes[id] = NoteEntry(url: result.readURL, revoke: result.revokeFragment)
                     send(["event": "created", "id": id, "expiresAt": result.expiresAt.timeIntervalSince1970])
                 } catch NotesAPIError.rejected(let status) {
                     send(["event": "createError", "message": "Servern avvisade anteckningen (HTTP \(status))."])
@@ -263,26 +259,16 @@ final class StudioBridge: ObservableObject {
                 }
             }
         case "open":
-            guard let id = payload["id"] as? String, reader == nil, activeTicket == nil,
+            guard let id = payload["id"] as? String, reader == nil,
                   var note = notes[id], let url = note.url,
                   !note.inFlight, !note.terminal else { return }
             note.generation &+= 1
             note.inFlight = true
             notes[id] = note
             activeReaderID = id
-            let metadata = NoteTicketMetadata(
-                id: id,
-                title: "Hemlig anteckning",
-                sentAtText: note.createdAt.formatted(date: .omitted, time: .shortened),
-                validForText: note.expiresAt.map { Self.ticketValidity($0.timeIntervalSinceNow) } ?? "—",
-                statusText: note.terminal ? "FÖRBRUKAD" : "FÖRSEGLAD",
-                isOwnOutgoing: true,
-                isBurned: note.terminal
-            )
-            activeTicket = ActiveNoteTicket(id: id, url: url, generation: note.generation,
-                                            metadata: metadata, requiresPassword: (try? NativeNotesAPI.requiresPassword(url)) == true)
+            reader = StudioReaderRoute(id: id, url: url, generation: note.generation)
         case "revoke":
-            guard let id = payload["id"] as? String, reader?.id != id, activeTicket?.id != id,
+            guard let id = payload["id"] as? String, reader?.id != id,
                   var note = notes[id], let fragment = note.revoke,
                   !note.inFlight, !note.terminal else { return }
             note.generation &+= 1
@@ -853,45 +839,6 @@ final class StudioBridge: ObservableObject {
         }
     }
 
-    private static func ticketValidity(_ remaining: TimeInterval) -> String {
-        guard remaining > 0 else { return "UTGÅNGEN" }
-        let minutes = Int(remaining / 60)
-        if minutes < 60 { return "\(max(1, minutes)) MIN" }
-        let hours = minutes / 60
-        return "\(hours) TIM"
-    }
-
-    func decryptAndOpenTicket(id: String, generation: UInt64, password: String) async -> String? {
-        guard activeTicket?.id == id, activeTicket?.generation == generation,
-              let note = notes[id], note.generation == generation, note.inFlight,
-              let url = note.url else { return nil }
-        let result = await NativeNotesAPI.open(url, password: password)
-        guard activeTicket?.id == id, activeTicket?.generation == generation else { return nil }
-        switch result {
-        case .opened(let text):
-            outcome(id, generation: generation, .opened)
-            return text
-        case .wrongPasswordOrUnavailable:
-            return nil
-        case .unavailable:
-            outcome(id, generation: generation, .unavailable)
-            return nil
-        case .rateLimited, .unconfirmed:
-            outcome(id, generation: generation, .uncertain)
-            return nil
-        }
-    }
-
-    func closeTicket() {
-        guard let ticket = activeTicket else { return }
-        if var note = notes[ticket.id], note.generation == ticket.generation, note.inFlight {
-            note.inFlight = false
-            notes[ticket.id] = note
-        }
-        activeTicket = nil
-        activeReaderID = nil
-    }
-
     func readerDismissed() {
         guard let id = activeReaderID else { return }
         activeReaderID = nil
@@ -934,14 +881,6 @@ struct StudioReaderRoute: Identifiable {
     let generation: UInt64
 }
 
-struct ActiveNoteTicket: Identifiable {
-    let id: String
-    let url: URL
-    let generation: UInt64
-    let metadata: NoteTicketMetadata
-    let requiresPassword: Bool
-}
-
 struct StudioRoot: View {
     enum Tab: Hashable { case chats, notes, identity, settings }
     @State private var selectedTab: Tab = .chats
@@ -973,8 +912,8 @@ struct StudioRoot: View {
             BurnCountdownOverlay()
         }
         .onAppear { installSecurityHandlers() }
-        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in blocked = UIScreen.main.isCaptured; bridge.captureBlocked = blocked; if blocked { bridge.closeTicket(); bridge.purgeAllAudio() } }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in bridge.closeTicket(); bridge.purgeAllAudio(); bridge.reportScreenshot() }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in blocked = UIScreen.main.isCaptured; bridge.captureBlocked = blocked; if blocked { bridge.purgeAllAudio() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in bridge.purgeAllAudio(); bridge.reportScreenshot() }
         .onChange(of: scenePhase) { _, phase in
             // The veil goes up first, before anything slower runs, because the snapshot is taken as the
             // phase changes rather than after it.
@@ -982,7 +921,7 @@ struct StudioRoot: View {
             // ETAPP 15: foreground only. Noise from a backgrounded app would be a beacon saying the
             // phone is still carrying it, which is the opposite of the point.
             CoverTrafficController.shared.setForeground(phase == .active)
-            if phase != .active { bridge.closeTicket(); bridge.purgeAllAudio(); bridge.suspendTorTransport() } else if !lock.isLocked { bridge.startTorTransport() }
+            if phase != .active { bridge.purgeAllAudio(); bridge.suspendTorTransport() } else if !lock.isLocked { bridge.startTorTransport() }
         }
         .task { if !lock.isLocked && lock.onboardingCompleted { bridge.startTorTransport() } }
         .sheet(isPresented: $bridge.showIdentitySheet, onDismiss: { bridge.pushIdentityState() }) { IdentitySheetView(identity: .shared, store: store) }
@@ -1030,7 +969,6 @@ struct StudioRoot: View {
             CoverTrafficController.shared.setUnlocked(false)
             // The DOM goes first: it is the only place a message is still readable once the cover is up.
             bridge.wipeChatDOM()
-            bridge.closeTicket()
             bridge.purgeAllAudio()
             bridge.suspendTorTransport()
             dropInbox.purge()
@@ -1048,7 +986,6 @@ struct StudioRoot: View {
             CoverTrafficController.shared.reset()
             CoverTrafficController.shared.setPairedDestination(false)
             bridge.wipeChatDOM()
-            bridge.closeTicket()
             bridge.purgeAllAudio()
             dropInbox.purge()
             ContactStore.shared.wipeAll()
@@ -1176,7 +1113,6 @@ struct StudioChatScreen: View {
     /// Det faktiska läget efter preferredColorScheme, inte valet: "Följ iOS" ska ge samma färg här som
     /// i webbvyn, och det är bara det upplösta värdet som vet vilken.
     @Environment(\.colorScheme) private var scheme
-    @State private var ticketPassword = ""
 
     /// Samma färg som sidans chattyta, --chat i index.html. Står här för att den ligger bakom en
     /// genomskinlig webbvy: varje avvikelse syns som en kant.
@@ -1194,32 +1130,6 @@ struct StudioChatScreen: View {
             .background(StudioChatScreen.surface(dark: scheme == .dark))
             .overlay(alignment: .top) {
                 VStack(spacing: 12) {
-                    if let ticket = bridge.activeTicket {
-                        VStack(spacing: 7) {
-                            if ticket.requiresPassword {
-                                SecureField("Lösenord", text: $ticketPassword)
-                                    .textContentType(.none)
-                                    .autocorrectionDisabled()
-                                    .textInputAutocapitalization(.never)
-                                    .padding(.horizontal, 12).padding(.vertical, 9)
-                                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                                    .frame(maxWidth: 280)
-                            }
-                            FoldInHalfNoteTicketView(metadata: ticket.metadata,
-                                                     devUnlockEnabled: DevUnlock.enabled) {
-                                let text = await bridge.decryptAndOpenTicket(id: ticket.id,
-                                                                             generation: ticket.generation,
-                                                                             password: ticketPassword)
-                                ticketPassword = ""
-                                return text
-                            }
-                            Button("Stäng anteckning") { bridge.closeTicket() }
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.9))
-                                .padding(.horizontal, 12).padding(.vertical, 7)
-                                .background(.black.opacity(0.55), in: Capsule())
-                        }
-                    }
                     if let phase = bridge.voicePhase {
                         VoiceMemoCaptureCardView(
                             phase: phase,
@@ -1243,8 +1153,6 @@ struct StudioChatScreen: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 112)
                 .animation(.spring(response: 0.35, dampingFraction: 0.82), value: bridge.voicePhase)
-                .animation(.spring(response: 0.35, dampingFraction: 0.82), value: bridge.activeTicket?.id)
-                .onChange(of: bridge.activeTicket?.id) { _, _ in ticketPassword = "" }
             }
             .ignoresSafeArea(.container, edges: .bottom)
             .toolbar(.hidden, for: .navigationBar)
@@ -1260,8 +1168,6 @@ struct StudioChatScreen: View {
             .onDisappear {
                 bridge.setChatActive(false)
                 bridge.setNativeVoiceCaptureVisible(false)
-                bridge.closeTicket()
-                ticketPassword = ""
                 bridge.purgeAllAudio()
             }
     }

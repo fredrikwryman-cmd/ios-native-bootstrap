@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var changing: GestureKind?
     @State private var rotateWarning = false
     @State private var banner: String?
+    @State private var bannerGeneration = 0
 
     enum GestureKind: Int, Identifiable {
         case unlock, duress
@@ -24,12 +25,8 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let banner {
-                    Section { Label(banner, systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
-                }
-
                 Section("Profil") {
-                    ProfileEditor(profiles: profiles, alias: $alias)
+                    ProfileEditor(profiles: profiles, alias: $alias, showsAlias: false)
                         .padding(.vertical, 6)
                 }
 
@@ -67,7 +64,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Självförstörande meddelanden")
                 } footer: {
-                    Text("Gäller nya kontakter. Varje kontakt kan ha en egen tid på sitt kontaktkort.")
+                    Text("Gäller nya kontakter. Varje kontakt kan ha ett eget val.")
                 }
 
                 Section {
@@ -78,7 +75,7 @@ struct SettingsView: View {
                         Text("\(torPercent) %").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     ProgressView(value: Double(torPercent), total: 100).tint(.green)
-                    Button { tor.requestNewCircuit(); banner = "Ny Tor-krets begärd." } label: {
+                    Button { tor.requestNewCircuit(); showBanner("Ny Tor-krets begärd.") } label: {
                         Label("Ny Tor-krets", systemImage: "arrow.triangle.2.circlepath")
                     }
                 } header: {
@@ -101,7 +98,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Utseende")
                 } footer: {
-                    Text("Gäller hela appen, chattvyn inräknad.")
+                    Text("Gäller hela appen.")
                 }
 
                 // ETAPP 15: cover traffic. The switch is the user's; the pauses are not, and the status
@@ -126,7 +123,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Cover Traffic")
                 } footer: {
-                    Text("Skickar tomma attrapp-kuvert på \(CoverTraffic.wireBytes) byte var \(Int(CoverTrafficSchedule.minimum))–\(Int(CoverTrafficSchedule.maximum)):e sekund, i samma format som ett riktigt meddelande, så att en observatör inte kan se när du faktiskt skriver. Utan parad kontakt går attrapperna till en egen decoy-kö med ett kastnyckelpar som bara finns i minnet, så att en app utan kontakter låter precis som en app med. Pausas direkt vid lås, bakgrundsläge och tappad krets. Kostar batteri och data.")
+                    Text("Skickar tomma kuvert med varierande intervall så att tidpunkten för riktiga meddelanden blir svårare att se. Utan kontakter används en decoy-kö. Pausas vid lås, bakgrund eller tappad Tor-krets. Förbrukar data och batteri.")
                 }
 
                 // ETAPP 15: what the key exchange actually is on this device, not what it would be on a
@@ -148,7 +145,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Nyckelutbyte")
                 } footer: {
-                    Text("Hybriden skyddar mot att trafik spelas in idag och dekrypteras senare med en kvantdator. Redan parade kontakter behåller det utbyte de parades med.")
+                    Text("Nya parningar använder båda algoritmerna när båda enheter stöder ML-KEM. Det försvårar framtida kvantdekryptering; äldre parningar behåller sitt nuvarande skydd.")
                 }
 
                 Section {
@@ -170,7 +167,7 @@ struct SettingsView: View {
                 Section {
                     Label("AI-avatargenerator", systemImage: "sparkles")
                         .foregroundStyle(.secondary)
-                    Text("Förberedd plats. Generatorn ska skapa en avatar lokalt på enheten, utan att bilden lämnar telefonen. Inget är byggt ännu.")
+                    Text("Avatargeneratorn är inte byggd ännu. Bilderna ska stanna på enheten.")
                         .font(.footnote).foregroundStyle(.secondary)
                 } header: {
                     Text("Kommande")
@@ -179,9 +176,22 @@ struct SettingsView: View {
             .navigationTitle("Inställningar")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarLeading) { BurnButton() } }
+            .safeAreaInset(edge: .bottom) {
+                if let banner {
+                    Label(banner, systemImage: "checkmark.circle.fill")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.regularMaterial, in: Capsule())
+                        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                        .padding(.bottom, 8)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: banner)
             .onAppear { alias = profiles.profile.alias }
             .sheet(item: $changing) { kind in
-                GestureChangeView(kind: kind) { banner = "\(kind.title) sparad." }
+                GestureChangeView(kind: kind) { showBanner("\(kind.title) sparad.") }
             }
             .alert("Rotera enhetsnycklar?", isPresented: $rotateWarning) {
                 Button("Avbryt", role: .cancel) {}
@@ -189,7 +199,7 @@ struct SettingsView: View {
                     identity.burnIdentity()
                     tor.requestNewCircuit()
                     bridge.pushIdentityState()
-                    banner = "Nya enhetsnycklar skapade."
+                    showBanner("Nya enhetsnycklar skapade.")
                 }
             } message: {
                 Text("Dina gamla nycklar raderas. Befintliga kontakter kan inte längre skriva till dig förrän ni bytt inbjudan igen.")
@@ -202,6 +212,16 @@ struct SettingsView: View {
         case .connected: return 100
         case .bootstrapping(let progress): return progress
         case .disconnected, .error: return 0
+        }
+    }
+
+    private func showBanner(_ message: String) {
+        bannerGeneration += 1
+        let generation = bannerGeneration
+        banner = message
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+            guard bannerGeneration == generation else { return }
+            banner = nil
         }
     }
 }

@@ -210,7 +210,7 @@ struct NotesTabView: View {
                 } header: {
                     Text("Din drop-kod")
                 } footer: {
-                    Text("Skriv in koden på rabbitnotes.se för att skicka en engångsanteckning hit. Koden är hela hemligheten: både kön och nyckeln härleds ur den, så servern ser bara en stängd blob. En ny kod gör den gamla värdelös.")
+                    Text("Skriv in koden på rabbitnotes.se. Den innehåller både kö och nyckel, så dela den bara med mottagaren. En ny kod gör den gamla obrukbar.")
                 }
 
                 Section {

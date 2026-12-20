@@ -7,10 +7,8 @@ import UIKit
 /// och en statisk egenskap på en huvudaktorsisolerad vy får inte läsas därifrån.
 private let carouselSpace = "avatar-carousel"
 
-/// ETAPP 17: the shipped avatar set as a carousel under a camera's focus brackets. The brackets do not
-/// move; the row slides under them, and whatever is beneath them is the choice. A Gaussian lens makes
-/// that unmistakable: the tile under the brackets is large, sharp and fully coloured, its neighbours
-/// step aside and soften, and everything further out rests small and quiet.
+/// ETAPP 17: the shipped avatar set as a focused carousel. The row slides under the visual centre;
+/// the Gaussian lens makes the selected tile large and sharp while neighbours soften around it.
 struct AvatarCarousel: View {
     @ObservedObject var profiles: ProfileStore
     /// Drawn on the dark onboarding background as well as on a normal form.
@@ -18,8 +16,6 @@ struct AvatarCarousel: View {
 
     @State private var focused: Int?
     @State private var containerWidth: CGFloat = 0
-    /// Bumped on every snap, so the brackets pinch again even when the same tile comes back.
-    @State private var pinch = 0
 
     #if canImport(UIKit)
     private let tick = UISelectionFeedbackGenerator()
@@ -35,8 +31,6 @@ struct AvatarCarousel: View {
             GeometryReader { outer in
                 ZStack {
                     carousel(containerWidth: outer.size.width)
-                    brackets
-                        .allowsHitTesting(false)
                 }
                 .onAppear {
                     containerWidth = outer.size.width
@@ -50,10 +44,9 @@ struct AvatarCarousel: View {
         }
         .onChange(of: focused) { _, now in
             guard let now else { return }
-            // The tile under the brackets is the choice. No separate tap is needed, and a tap would
+            // The centred tile is the choice. No separate tap is needed, and a tap would
             // only be a second way of saying the same thing.
             profiles.setAvatar(.builtIn(now))
-            pinch += 1
             #if canImport(UIKit)
             tick.selectionChanged()
             tick.prepare()
@@ -83,7 +76,7 @@ struct AvatarCarousel: View {
             .scrollTargetLayout()
         }
         .coordinateSpace(.named(carouselSpace))
-        // One tile per flick, landing under the brackets. The stride is the tile plus its gap.
+        // One tile per flick, landing in the centre. The stride is the tile plus its gap.
         .scrollTargetBehavior(.viewAligned)
         .scrollPosition(id: $focused)
         .scrollIndicators(.hidden)
@@ -96,35 +89,6 @@ struct AvatarCarousel: View {
     private func tile(_ index: Int) -> some View {
         AvatarView(avatar: .builtIn(index), initial: "", side: AvatarLens.side)
             .accessibilityLabel("Avatar \(index + 1)")
-    }
-
-    // MARK: the brackets
-
-    /// Four corner marks, like a camera telling you what it has focused on. They pinch inward each time
-    /// a new avatar lands, which is the one piece of motion that says "this one" rather than "something
-    /// moved".
-    private var brackets: some View {
-        let side = AvatarLens.side * AvatarLens.peakScale + 10
-        return ZStack {
-            ForEach(0..<4, id: \.self) { corner in
-                BracketCorner()
-                    .stroke(dark ? Color.white.opacity(0.85) : Color.primary.opacity(0.7),
-                            style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-                    .frame(width: 18, height: 18)
-                    .rotationEffect(.degrees(Double(corner) * 90))
-                    .offset(x: (corner == 0 || corner == 3) ? -side / 2 + 9 : side / 2 - 9,
-                            y: (corner == 0 || corner == 1) ? -side / 2 + 9 : side / 2 - 9)
-            }
-        }
-        .frame(width: side, height: side)
-        .keyframeAnimator(initialValue: 1.0, trigger: pinch) { content, value in
-            content.scaleEffect(value)
-        } keyframes: { _ in
-            KeyframeTrack(\.self) {
-                SpringKeyframe(1.12, duration: 0.10, spring: .snappy)
-                SpringKeyframe(1.00, duration: 0.32, spring: .bouncy)
-            }
-        }
     }
 
     // MARK: the caption
@@ -140,15 +104,4 @@ struct AvatarCarousel: View {
             .animation(.easeInOut(duration: 0.22), value: focused)
     }
 
-}
-
-/// One corner of the focus brackets: two short strokes meeting at a right angle.
-struct BracketCorner: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        return path
-    }
 }

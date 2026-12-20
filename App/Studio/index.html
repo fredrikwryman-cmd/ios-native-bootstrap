@@ -825,8 +825,9 @@ chat.addEventListener('click', e => {
    medvetet val fran tidigare etapper och far inte rivas upp av en animation. Baksidan sager var
    innehallet finns, och barbar samma nedrakning och samma raderingsknapp som ett demokort. */
 function foldOpenNative(n) {
-  // The native fold ticket is rendered in the chat's SwiftUI layer. Keep the web card sealed until
-  // that card has opened the one-time link, so plaintext never enters the DOM.
+  if (!n) return;
+  const seconds = Number.isFinite(window.rabbitBurnSeconds) ? window.rabbitBurnSeconds : 0;
+  foldOpenTicket(n.id, 'Innehållet visas i den skyddade läsaren. Det lämnar aldrig appens eget minne.', seconds);
 }
 
 function addNote(opts, animate = true) {
