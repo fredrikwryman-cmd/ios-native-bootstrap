@@ -220,6 +220,7 @@ struct ProfileEditor: View {
     @ObservedObject var profiles: ProfileStore
     @Binding var alias: String
     var dark = false
+    var showsAlias = true
 
     @State private var picked: PhotosPickerItem?
     @State private var problem: String?
@@ -237,10 +238,12 @@ struct ProfileEditor: View {
                     Label("Egen bild", systemImage: "photo").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
                 Button { profiles.shuffleAvatar() } label: {
                     Label("Slumpa", systemImage: "dice").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
             }
 
             if case .custom = profiles.profile.avatar {
@@ -252,11 +255,13 @@ struct ProfileEditor: View {
             // och pekar inte ut något; karusellen har ett enda mittläge, och det är valet.
             AvatarCarousel(profiles: profiles, dark: dark)
 
-            TextField("", text: $alias, prompt: Text("Visningsnamn (valfritt)"))
-                .textFieldStyle(.roundedBorder)
-                .textInputAutocapitalization(.words)
-                .autocorrectionDisabled()
-                .onChange(of: alias) { _, value in profiles.setAlias(value) }
+            if showsAlias {
+                TextField("", text: $alias, prompt: Text("Visningsnamn (valfritt)"))
+                    .textFieldStyle(.roundedBorder)
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+                    .onChange(of: alias) { _, value in profiles.setAlias(value) }
+            }
 
             Toggle("Visa onlinestatus", isOn: Binding(
                 get: { profiles.profile.showsOnlineStatus },

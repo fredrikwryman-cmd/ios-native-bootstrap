@@ -5,10 +5,12 @@ import AVFoundation
 struct IdentitySheetView: View {
     @ObservedObject var identity: IdentityManager
     @ObservedObject var store: ContactStore
+    @ObservedObject var profiles: ProfileStore = .shared
     @Environment(\.dismiss) private var dismiss
     var embedded: Bool = false
 
     @State private var aliasDraft: String = ""
+    @State private var profileAlias: String = ""
     @State private var pasteCode: String = ""
     @State private var statusBanner: String?
     @State private var showScanner = false
@@ -17,6 +19,12 @@ struct IdentitySheetView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Profil") {
+                    TextField("Visningsnamn (valfritt)", text: $profileAlias)
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+                        .onChange(of: profileAlias) { _, value in profiles.setAlias(value) }
+                }
                 Section("Din kryptografiska enhetsidentitet") {
                     HStack {
                         TextField("Kodnamn", text: $aliasDraft).textInputAutocapitalization(.words)
@@ -92,7 +100,10 @@ struct IdentitySheetView: View {
                 if embedded { ToolbarItem(placement: .topBarLeading) { BurnButton() } }
                 if !embedded { ToolbarItem(placement: .topBarTrailing) { Button("Klar") { dismiss() } } }
             }
-            .onAppear { aliasDraft = identity.displayName }
+            .onAppear {
+                aliasDraft = identity.displayName
+                profileAlias = profiles.profile.alias
+            }
             .sheet(isPresented: $showScanner) { QRCodeScannerSheet { scanned in showScanner = false; importRaw(scanned) } }
             .confirmationDialog("Bränna din nuvarande identitet?", isPresented: $showBurnConfirm, titleVisibility: .visible) {
                 Button("Bränn nycklar & skapa nytt ID", role: .destructive) { store.wipeAll(); identity.burnIdentity(); TorTransportManager.shared.burnIdentity(); aliasDraft = identity.displayName; statusBanner = "Ny kryptografisk identitet skapad." }

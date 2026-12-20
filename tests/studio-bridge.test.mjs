@@ -24,6 +24,9 @@ const burnControlSwift = read('App/BurnControl.swift');
 const engineSwift = read('App/CryptoEnvelopeEngine.swift');
 const torSwift = read('App/TorTransportManager.swift');
 const torControllerObjC = read('Packages/TorBinary/Sources/TorCore/TORController.m');
+const settingsSwift = read('App/SettingsView.swift');
+const identityViewSwift = read('App/IdentitySheetView.swift');
+const profileEditorSwift = read('App/OnboardingView.swift');
 // Normaliserade radslut: filen checkas ut med CRLF pa Windows, och blocken nedan klipps ut pa
 // radslut. Pa runnern ar den LF. Testet ska mata koden, inte utcheckningens radslut.
 const html = readFileSync('App/Studio/index.html', 'utf8').replace(/\r\n/g, '\n');
@@ -278,6 +281,25 @@ assert.equal(statusUpdate(connected.key, true, 'Ansluten via Tor.').changed, fal
 assert.equal(statusUpdate(connected.key, false, 'Tor-kontrollporten är inte ansluten.').changed, true,
   'a real later disconnect shows the status again');
 
+// Original dark-green note cards use the protected one-time reader, not the Etapp 19 fold ticket.
+assert.ok(!swift.includes('FoldInHalfNoteTicketView') && !swift.includes('activeTicket'),
+  'the Etapp 19 native fold ticket must be removed');
+assert.ok(/reader\s*=\s*StudioReaderRoute\(id: id, url: url, generation: note\.generation\)/.test(swift),
+  'opening a real note must return to the original protected reader route');
+assert.ok(html.includes('foldOpenTicket(n.id, \'Innehållet visas i den skyddade läsaren.'),
+  'the sealed dark-green web card must point back to the protected reader');
+assert.ok(read('App/StealthLock.swift').includes('static let enabled = true'), 'DevUnlock remains enabled');
+
+// Settings retains the avatar editor and carousel, while its optional name field moves to the existing
+// Identity tab. The selected tile remains clear without the former camera-frame corners.
+assert.ok(settingsSwift.includes('ProfileEditor(profiles: profiles, alias: $alias, showsAlias: false)'),
+  'Settings keeps the avatar editor while hiding the name field there');
+assert.ok(identityViewSwift.includes('TextField("Visningsnamn (valfritt)", text: $profileAlias)'),
+  'profile name editing lives in the existing Identity view');
+assert.ok(profileEditorSwift.includes('.buttonBorderShape(.capsule)'), 'profile actions use capsule buttons');
+assert.ok(!read('App/AvatarCarousel.swift').includes('BracketCorner'), 'avatar focus frame is removed');
+assert.ok(settingsSwift.includes('.safeAreaInset(edge: .bottom)'), 'settings confirmation uses a bottom toast area');
+
 const voiceStudio = read('App/VoiceStudioView.swift');
 const voiceWidget = read('App/VoiceMemoWidget.swift');
 assert.ok(!voiceStudio.includes('Profilen läggs på medan rösten spelas in'),
@@ -381,12 +403,10 @@ assert.ok(/body\.textContent = ''/.test(ticketWipeSource), 'raderingen ska tömm
 assert.ok(/clearInterval\(ticketTimers\[id\]\)/.test(ticketWipeSource), 'raderingen ska stoppa klockan');
 assert.ok(/data-ticket-wipe/.test(html), 'det ska finnas en knapp för omedelbar radering');
 
-// Klartexten i ett RIKTIGT krypterat kort stays in the native ticket, never the DOM.
-assert.ok(/function foldOpenNative/.test(html), 'ett krypterat kort ska vikas utan att klartexten skrivs ut');
-assert.ok(/FoldInHalfNoteTicketView/.test(swift) && /decryptAndOpenTicket/.test(swift),
-  'krypterade kort ska öppnas i den vikbara native-biljetten i chatten');
-assert.ok(!/foldOpenTicket\(n\.id,\s*'Innehållet visas/.test(html),
-  'den krypterade anteckningen ska inte ersättas med en statisk webbläsartext');
+// Klartexten i ett RIKTIGT krypterat kort stannar i den skyddade läsaren.
+assert.ok(/function foldOpenNative/.test(html), 'ett krypterat kort ska öppnas via den skyddade läsaren');
+assert.ok(/foldOpenTicket\(n\.id,\s*'Innehållet visas i den skyddade läsaren/.test(html),
+  'kortet ska åter visa den ursprungliga texten om skyddad läsare');
 assert.ok(!/data-ticket-text\][^;]*=\s*ev\.(plain|text|secret)/.test(html),
   'inget reläsvar får skrivas rakt in i biljettens textfält');
 

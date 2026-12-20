@@ -21,8 +21,9 @@ profile = (ROOT / "App" / "ProfileStore.swift").read_text()
 assert re.search(r"static let count = 80\b", profile), "Built-in avatar range is not 1...80"
 
 carousel = (ROOT / "App" / "AvatarCarousel.swift").read_text()
-tile = carousel.split("private func tile(_ index: Int) -> some View {", 1)[1].split("// MARK: the brackets", 1)[0]
+tile = carousel.split("private func tile(_ index: Int) -> some View {", 1)[1].split("// MARK: the caption", 1)[0]
 assert ".stroke(" not in tile, "Avatar tile still draws a border around the image"
+assert "brackets" not in carousel.lower() and "BracketCorner" not in carousel, "Focus frame still surrounds the centered avatar"
 assert "static let cornerRatio: CGFloat = 0.30" in (ROOT / "App" / "AvatarLens.swift").read_text(), "30% squircle geometry changed"
 
 project = (ROOT / "Bootstrap.xcodeproj" / "project.pbxproj").read_text()

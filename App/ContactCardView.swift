@@ -79,7 +79,7 @@ struct ContactCardView: View {
             } header: {
                 Text("Säkerhetsnummer")
             } footer: {
-                Text("Jämför koden eller skanna QR-koden när ni ses. Siffrorna är identiska på båda telefonerna när ingen sitter emellan.")
+                Text("Jämför säkerhetsnumren eller skanna QR-koden när ni ses.")
             }
 
             Section {
@@ -112,7 +112,7 @@ struct ContactCardView: View {
             Section {
                 Button("Radera kontakt", role: .destructive) { confirmDelete = true }
             } footer: {
-                Text("Kontakten, kön och hela ratchet-tillståndet raderas. Gamla meddelanden går inte att öppna igen.")
+                Text("Kontakten och dess nycklar raderas permanent. Gamla meddelanden går inte längre att öppna.")
             }
         }
         .alert("Radera \(contact.name)?", isPresented: $confirmDelete) {
