@@ -81,6 +81,7 @@ struct GesturePad: View {
     /// What the pad is showing right now.
     enum Verdict: Equatable { case drawing, accepted, refused }
 
+    @Environment(\.colorScheme) private var colorScheme
     let style: Style
     /// Lets the screen answer a gesture and have the pad play the answer. Returning `nil` means the pad
     /// should simply reset, which is what the lock screen wants: a refused gesture there is answered
@@ -108,7 +109,7 @@ struct GesturePad: View {
             let pad = padRect(in: geo.size)
             ZStack {
                 // A hit area has to be painted to receive touches; clear alone does not.
-                Rectangle().fill(style == .visible ? Color.white.opacity(0.04) : Color.black.opacity(0.001))
+                Rectangle().fill(style == .visible ? (colorScheme == .dark ? Color.white.opacity(0.04) : Color.black.opacity(0.025)) : Color.black.opacity(0.001))
                 if style == .visible {
                     grid(in: pad)
                     segments(in: pad)
@@ -167,7 +168,7 @@ struct GesturePad: View {
                         }
                     }
                     Circle()
-                        .fill(claimedHere ? lineColor : Color.white.opacity(0.22))
+                        .fill(claimedHere ? lineColor : (colorScheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.24)))
                         .frame(width: GesturePadPhysics.dotSide, height: GesturePadPhysics.dotSide)
                         .scaleEffect(dotScale(cell))
                         .animation(.spring(response: 0.26, dampingFraction: 0.5), value: dotScale(cell))
