@@ -168,6 +168,21 @@ struct CryptoEnvelopeTests {
         let openedLangVoice = try CryptoEnvelopeEngine.open(langVoice, fromQueue: bobInbox.queueId, expectedSenderSigPubBase64: aliceSigB64, recipient: bob, ratchet: bobSession)
         precondition(openedLangVoice.audioSamples?.count == 8_000, "alla sampel overlever vadderingen")
 
+        // A 0.5s and a 5s 48 kHz clip previously exceeded the padded wire limit as PCM.
+        // Round-trip real AAC packets through the same ratchet and verify duration and sound.
+        for duration in [0.5, 5.0] {
+            let sound = (0..<Int(48_000 * duration)).map { i -> Float in
+                let t = Double(i) / 48_000.0
+                return Float(0.35 * sin(2 * Double.pi * 440 * t) + 0.12 * sin(2 * Double.pi * 960 * t))
+            }
+            let compressed = try CryptoEnvelopeEngine.sealVoice(samples: sound, sampleRate: 48_000, profile: "dimma", toQueue: bobInbox.queueId, recipientDHPubBase64: bobDHB64, recipientSigPubBase64: bobSigB64, sender: alice, ratchet: aliceSession)
+            precondition([4096, 65536].contains(wireBytes(compressed)), "compressed voice keeps fixed padding")
+            let decoded = try CryptoEnvelopeEngine.open(compressed, fromQueue: bobInbox.queueId, expectedSenderSigPubBase64: aliceSigB64, recipient: bob, ratchet: bobSession)
+            precondition(decoded.sampleRate == 24_000 && decoded.audioSamples?.count == Int(24_000 * duration), "AAC preserves duration")
+            precondition(decoded.audioSamples?.contains(where: { abs($0) > 0.05 }) == true, "AAC output is not silence")
+            precondition(decoded.voiceProfile == "dimma", "voice profile remains authenticated")
+        }
+
         // Nyttolast over den storsta hinken avvisas i stallet for att skickas i klartext-storlek, och
         // ratchetens tillstand ska inte rubbas av ett kuvert som aldrig blev till.
         // Nyttolast over den storsta hinken avvisas i stallet for att skickas i klartext-storlek, och
