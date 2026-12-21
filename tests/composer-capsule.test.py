@@ -15,5 +15,16 @@ assert not re.search(r"\.composer\s*\{", adapter), "legacy native override defea
 kb = s.split("const syncComposerKb = () => {", 1)[1].split("  };", 1)[0]
 assert "translateY" not in kb and "kbLift" not in kb and "style.transform" not in kb
 assert "msg.placeholder = m === 'note' ? 'Hemlig anteckning…' : 'Meddelande'" in s
-assert '.composer[data-mode="note"] .send:not(.show){display:none}' in s
+assert 'id="send"' not in s and 'class="mic-badge"' not in s
+assert 'width:48px!important;height:48px!important' in capsule
+assert 'background:#F9E5E5!important' in capsule
+assert 'padding:11.5px 11px!important' in capsule
+assert 'font-size:16px!important' in capsule
+assert 'msg.value.length > 0' in s
+assert 'window.rabbitNativeKeyboard' in s
+assert 'maximum-scale' not in s and 'user-scalable=no' not in s
+host = pathlib.Path("App/StudioHost.swift").read_text(encoding="utf-8")
+assert 'container.keyboardLayoutGuide.usesBottomSafeArea = false' in host
+assert 'webView.bottomAnchor.constraint(equalTo: container.keyboardLayoutGuide.topAnchor)' in host
+assert '.ignoresSafeArea(.keyboard, edges: .bottom)' in host
 print("COMPOSER_TEST_OK")
