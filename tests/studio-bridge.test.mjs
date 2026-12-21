@@ -640,36 +640,96 @@ const nativeReader = read('App/NativeNoteReader.swift');
 assert.ok(nativeReader.includes('plaintext = ""') && nativeReader.includes('.onDisappear { invalidate() }'));
 assert.ok(nativeReader.includes('if inline && !protectedNote { open() }'));
 
-// Keyboard placement: the native host already moves/resizes the web view.
+// Keyboard placement: UIKit owns the vertical movement; native show/hide signals beat focus heuristics.
 {
   const kbSource = cut('/* RABBIT RELAY: Keyboard state sync', "$$('#ttl button')");
   const listeners = {};
   const states = [];
   let insets = 0;
-  const msg = { addEventListener(name, fn) { listeners[name] = fn; } };
-  const vv = { height: 800, offsetTop: 0, addEventListener(name, fn) { listeners[name] = fn; } };
+  const msg = {}, pwInput = {};
+  const vv = { height: 800, addEventListener(name, fn) { listeners['vv-' + name] = fn; } };
+  const styles = {};
   const composer = {
     classList: { toggle(name, active) { assert.equal(name, 'kb-open'); states.push(active); } },
     addEventListener() {},
-    style: new Proxy({}, { set() { throw new Error('keyboard must not translate composer'); } })
+    style: { setProperty(name, value) { assert.match(name, /^--kb-/); styles[name] = value; } }
   };
-  const context = { composer, msg, window: { innerHeight: 800, visualViewport: vv },
-    document: { activeElement: null }, syncChatInset() { insets++; }, setTimeout(fn) { fn(); } };
+  const document = { activeElement: null, addEventListener(name, fn) { listeners[name] = fn; } };
+  const context = { composer, msg, window: { innerHeight: 800, visualViewport: vv, addEventListener() {} },
+    document, composerEditing: () => [msg,pwInput].includes(document.activeElement),
+    syncChatInset() { insets++; }, setTimeout(fn) { fn(); } };
   vm.runInNewContext(kbSource, context);
-  context.document.activeElement = msg;
-  listeners.focus();
-  vv.height = 450;
-  listeners.resize();
-  context.document.activeElement = null;
-  listeners.blur();
-  vv.height = 800;
-  listeners.resize();
-  assert.deepEqual(states, [true, true, true, false]);
-  assert.equal(insets, 4);
+  document.activeElement = msg;
+  listeners.focusin();
+  context.window.rabbitNativeKeyboard(true, 0.31, 0);
+  document.activeElement = pwInput;
+  listeners.focusout();
+  listeners.focusin();
+  context.window.rabbitNativeKeyboard(false, 0.26, 0);
+  // Done remains closed even if WebKit has not yet cleared focusedElement.
+  listeners['vv-resize']();
+  assert.deepEqual(states, [true, true, true, false, false]);
+  assert.equal(styles['--kb-duration'], '0.26s');
+  assert.equal(insets, 5);
   assert.match(html, /width:83\.7209%!important/);
   assert.match(html, /width:91\.7548%!important/);
   assert.match(html, /margin-bottom:46\.17px!important/);
   assert.match(html, /\.composer\.kb-open\{[^}]*margin-bottom:12px!important/);
   assert.ok(html.includes("'Hemlig anteckning…'"), 'shortened note placeholder');
   assert.ok(!html.includes("'Skriv en hemlig anteckning…'"), 'old clipped placeholder removed');
+  assert.ok(swift.includes('container.keyboardLayoutGuide.usesBottomSafeArea = false'));
+  assert.ok(swift.includes('.ignoresSafeArea(.keyboard, edges: .bottom)'));
+  assert.ok(swift.includes('container.keyboardLayoutGuide.topAnchor'));
+}
+// Execute the real button-mode functions: focus alone never swaps the controls; deletion restores them.
+{
+  function button() {
+    return { innerHTML: '', attributes: {}, handlers: {},
+      setAttribute(k,v) { this.attributes[k] = v; },
+      removeAttribute(k) { delete this.attributes[k]; },
+      addEventListener(k,fn) { this.handlers[k] = fn; } };
+  }
+  const msg = { value: '', focus() { focusCount++; } }, mic = button(), noteButton = button();
+  const composer = { dataset: {} }, pw = {};
+  const document = { activeElement: msg };
+  let focusCount = 0, submitted = 0, prevented = 0;
+  const ctx = { msg, mic, noteButton, composer, document, mode: 'text',
+    $: key => key === '#mic' ? mic : pw, I:{plus:'PLUS',mic:'MIC',up:'SEND',lock:'LOCK'},
+    submit: () => submitted++ };
+  vm.runInNewContext(cut('function composerHasText()', 'const syncChatInset'),ctx);
+  ctx.setMode('text');
+  assert.equal(mic.innerHTML,'MIC'); assert.equal(noteButton.innerHTML,'LOCK');
+  noteButton.handlers.pointerdown({preventDefault(){prevented++;}});
+  noteButton.handlers.click();
+  assert.equal(ctx.mode,'note'); assert.equal(focusCount,1); assert.equal(prevented,1);
+  assert.equal(noteButton.innerHTML,'LOCK');
+  for (const mode of ['note','text']) {
+    ctx.setMode(mode);
+    msg.value=' '; ctx.syncComposerButtons(); // first character, not the trimmed value
+    assert.equal(mic.innerHTML,'PLUS'); assert.equal(noteButton.innerHTML,'SEND');
+    noteButton.handlers.click();
+    assert.equal(ctx.mode,mode);
+    msg.value=''; ctx.syncComposerButtons();
+    assert.equal(mic.innerHTML,'MIC'); assert.equal(noteButton.innerHTML,'LOCK');
+  }
+  assert.equal(submitted,2);
+  assert.ok(!html.includes('id="send"'), 'there must be exactly two side controls');
+  assert.ok(!html.includes('class="mic-badge"'));
+}
+// Discard completion releases every guard, and only relay success creates an outgoing voice row.
+{
+  const discardSource = cut("} else if (event.event === 'audioDiscarded') {", "} else if (event.event === 'audioCancelled')");
+  assert.match(discardSource, /discardingClipID = null; reviewClip = null; pendingVoiceCommit = false/);
+  assert.match(discardSource, /setVState\('idle'\)/);
+  assert.doesNotMatch(discardSource, /setVState\('shredded'\)/);
+  const sendSource = cut("$('#vsSendBtn').addEventListener('click'", 'window.rabbitNativeStopRecording');
+  assert.doesNotMatch(sendSource, /addVoice\(/);
+  assert.match(sendSource, /pendingVoiceSend = \{cid, clip: reviewClip\}/);
+  const relaySource = cut("} else if (ev.event === 'relaySent')", "} else if (ev.event === 'relayMessage')");
+  assert.match(relaySource, /const sentRow = addVoice/);
+  assert.match(relaySource, /pendingVoiceSend = null;\s*toast\(ev.message/);
+  assert.ok(swift.includes('voiceEnvelopes[clipID]'));
+  assert.ok(swift.includes('voiceClipID == clipID, let clip = clips[clipID]'));
+  assert.ok(engineSwift.includes('CompactVoice.encode(samples, rate: sampleRate)'));
+  assert.ok(engineSwift.includes('floats = try compact.decode()'));
 }
