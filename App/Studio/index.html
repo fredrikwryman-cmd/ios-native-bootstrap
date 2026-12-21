@@ -332,7 +332,7 @@ body[data-theme="dark"] .phone{background:linear-gradient(140deg,#5B5955 0%,#2E2
 .switch input:checked + span::after{transform:translateX(18px)}
 .switch input:focus-visible + span{outline:2px solid var(--emerald);outline-offset:2px}
 .pw-label{font-size:13px;color:var(--mut);white-space:nowrap}
-.pw-input{flex:1;min-width:0;height:32px;border-radius:9px;border:.5px solid var(--field-line);background:var(--field);padding:0 10px;font-size:14px;outline:none;transition:opacity .3s,border-color .2s}
+.pw-input{flex:1;min-width:0;height:32px;border-radius:9px;border:.5px solid var(--field-line);background:var(--field);padding:0 10px;font-size:16px;max-width:100%;outline:none;transition:opacity .3s,border-color .2s}
 .pw-input:disabled{opacity:.4}
 .pw-input:focus{border-color:var(--emerald)}
 .flow{display:flex;align-items:center;gap:6px;font-size:11.5px;font-family:var(--mono);color:var(--mut)}
@@ -350,14 +350,8 @@ body[data-theme="dark"] .phone{background:linear-gradient(140deg,#5B5955 0%,#2E2
 .composer[data-mode="note"] .field{border-color:rgba(15,163,110,.55);border-style:dashed}
 .field textarea{flex:1;min-width:0;width:100%;border:0;outline:none;background:none;resize:none;font-size:16.5px;line-height:1.3;padding:5px 0;max-height:110px;letter-spacing:-.012em}
 .field textarea::placeholder{color:var(--mut)}
-.send{width:30px;height:30px;border-radius:50%;background:var(--emerald);color:#fff;display:grid;place-items:center;flex:none;transform:scale(0);opacity:0;transition:transform .4s var(--spring),opacity .2s;margin-left:6px}
-.send svg{width:17px;height:17px}
-.send.show{transform:scale(1);opacity:1}
-.send:active{transform:scale(.85)}
 .mic{width:42px;height:42px;border-radius:50%;background:var(--glass-btn,var(--chip));box-shadow:inset 0 1px 0 rgba(255,255,255,.6),inset 0 0 0 .5px rgba(60,60,67,.12);color:var(--fg);display:grid;place-items:center;flex:none;position:relative;touch-action:none;transition:transform .4s var(--spring),background .3s,color .3s;user-select:none;-webkit-user-select:none}
 .mic svg{width:20px;height:20px}
-.mic-badge{position:absolute;right:-2px;bottom:-2px;width:16px;height:16px;border-radius:50%;background:var(--emerald);color:#fff;display:grid;place-items:center;border:2px solid var(--bg)}
-.mic-badge svg{width:8px;height:8px}
 .mic.holding{transform:scale(1.55);background:var(--emerald);color:#fff}
 .mic.holding.muted{background:#8D8D93}
 .home{position:absolute;left:0;right:0;bottom:0;height:22px;display:flex;justify-content:center;align-items:flex-end;padding-bottom:7px;pointer-events:none;z-index:7}
@@ -470,31 +464,27 @@ body.native-voice-capture #vs,body.native-voice-capture #vsBackdrop{display:none
   width:83.7209%!important;max-width:none!important;margin-left:auto!important;margin-right:auto!important;
   /* Native host extends to the physical bottom; WKWebView reports a zero inset. */
   margin-bottom:46.17px!important;
-  min-height:72px!important;padding:13.5px 15.67px 13.5px 13.87px!important;
+  min-height:72px!important;padding:11.5px 11px!important;
   border-radius:36px!important;background:var(--composer-bg)!important;
   backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
   border:.5px solid rgba(60,60,67,.08)!important;
   box-shadow:0 4px 16px rgba(0,0,0,.04)!important;
   display:flex!important;flex-direction:column!important;justify-content:center!important;gap:8px!important;
-  transition:width .28s cubic-bezier(.38,.7,.125,1),margin-bottom .28s cubic-bezier(.38,.7,.125,1),transform .28s cubic-bezier(.38,.7,.125,1),border-radius .28s cubic-bezier(.38,.7,.125,1)!important;
+  transition:width var(--kb-duration, .25s) var(--kb-curve, ease-in-out),margin-bottom var(--kb-duration, .25s) var(--kb-curve, ease-in-out)!important;
 }
 .composer.kb-open{
   width:91.7548%!important;
   margin-bottom:12px!important;
 }
 .composer[data-mode="note"]{border-radius:36px!important}
-.composer .input-row{display:flex!important;align-items:center!important;gap:0!important;min-height:44px!important}
+.composer .input-row{display:flex!important;align-items:center!important;gap:0!important;min-height:48px!important}
 .composer .mic{
-  width:44px!important;height:44px!important;min-width:44px!important;min-height:44px!important;
-  border-radius:50%!important;background:transparent!important;box-shadow:none!important;border:0!important;
-  color:#111113!important;margin-right:10.57px!important;padding:0!important;
+  width:48px!important;height:48px!important;min-width:48px!important;min-height:48px!important;
+  border-radius:50%!important;background:#F9E5E5!important;box-shadow:none!important;border:0!important;
+  color:#111113!important;margin-right:8px!important;padding:0!important;
 }
-.composer .mic svg{width:20px!important;height:20px!important}
-.composer .mic-badge{
-  right:7px!important;bottom:7px!important;width:12.4px!important;height:12.4px!important;
-  background:#009768!important;border:1.5px solid #FBFCFB!important;
-}
-.composer .mic-badge svg{width:7px!important;height:7px!important}
+.composer .mic svg{width:23px!important;height:23px!important}
+.composer[data-has-text="true"] .mic{background:#F9E5E5!important;touch-action:manipulation}
 .composer .mic.holding{transform:scale(1.25)!important;background:#009768!important;color:#fff!important}
 .composer .field{
   flex:1!important;min-width:0!important;min-height:44px!important;padding:0!important;
@@ -510,19 +500,22 @@ body.native-voice-capture #vs,body.native-voice-capture #vsBackdrop{display:none
 }
 .composer .field textarea::placeholder{color:#8E8E93!important;opacity:1!important}
 .composer .note-toggle{
-  width:44px!important;height:44px!important;min-width:44px!important;min-height:44px!important;
+  width:48px!important;height:48px!important;min-width:48px!important;min-height:48px!important;
   border-radius:50%!important;background:transparent!important;box-shadow:none!important;border:0!important;
   color:#111113!important;position:relative!important;margin-left:4px!important;
 }
 .composer .note-toggle::before{
-  content:"";position:absolute;width:40.4px;height:40.4px;border-radius:50%;
+  content:"";position:absolute;width:48px;height:48px;border-radius:50%;
   background:#E6F4EC;z-index:0;transition:background .2s ease;
 }
-.composer .note-toggle svg{width:19px!important;height:20px!important;position:relative;z-index:1;color:#111113!important}
+.composer .note-toggle svg{width:23px!important;height:23px!important;position:relative;z-index:1;color:#111113!important}
 .composer .note-toggle[aria-pressed="true"]::before{background:#C8EBD8}
-.composer .send{margin-left:6px!important;flex:none!important}
-/* When an empty note is being composed, the hidden send control must not reserve typing space. */
-.composer[data-mode="note"] .send:not(.show){display:none}
+.composer[data-has-text="true"] .note-toggle::before{background:#009768}
+.composer[data-has-text="true"] .note-toggle svg{color:#fff!important}
+.composer .opts,.composer .opts-in,.composer .opt-row{min-width:0;max-width:100%}
+.composer .pw-input{width:0;min-width:0;font-size:16px!important}
+.composer .ttl{flex-wrap:wrap;justify-content:flex-end}
+.composer .opt-label{min-width:0}
 @media (prefers-reduced-motion: reduce){
   .composer,.composer .mic,.composer .note-toggle::before{transition:none!important}
 }
@@ -672,11 +665,10 @@ body>.toolbar,.hint,.stage::before{display:none!important}
                 </div>
 
                 <div class="input-row">
-                  <button class="mic" id="mic" aria-label="Håll för att spela in med Röstskydd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span class="mic-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l8 3.5v5.5c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5.5L12 2z"/></svg></span></button>
+                  <button class="mic" id="mic" aria-label="Håll för att spela in med Röstskydd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
                   <div class="field">
                     <label class="sr-only" for="msg">Meddelande</label>
                     <textarea id="msg" rows="1" placeholder="Meddelande"></textarea>
-                    <button class="send" id="send" aria-label="Skicka" tabindex="-1"></button>
                   </div>
                   <button class="note-toggle" id="noteBtn" aria-pressed="false" aria-label="Engångsanteckning" title="Engångsanteckning"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg></button>
                 </div>
@@ -714,6 +706,8 @@ const I = {
   key: S('<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>'),
   timer: S('<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/>'),
   up: S('<path d="M12 19V5M5 12l7-7 7 7"/>', 2.6),
+  mic: S('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
+  plus: S('<path d="M12 5v14M5 12h14"/>'),
   trash: S('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
   ban: S('<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>'),
   check: S('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 2.4),
@@ -727,7 +721,7 @@ const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '
 const now = () => new Date().toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-const screen = $('#screen'), chat = $('#chat'), composer = $('#composer'), msg = $('#msg'), sendBtn = $('#send');
+const screen = $('#screen'), chat = $('#chat'), composer = $('#composer'), msg = $('#msg'), noteButton = $('#noteBtn');
 let notes = {}, noteSeq = 0, timers = [];
 const later = (fn, ms) => { const t = setTimeout(fn, ms); timers.push(t); return t; };
 
@@ -1050,16 +1044,35 @@ async function alexReply(text) {
 /* ---------- Composer ---------- */
 let mode = 'text', ttl = '24 h', busy = false;
 let pendingNoteMeta = null;
+function composerHasText() { return msg.value.length > 0; }
+function syncComposerButtons() {
+  const has = composerHasText();
+  composer.dataset.hasText = String(has);
+  const left = $('#mic');
+  left.innerHTML = has ? I.plus : I.mic;
+  left.setAttribute('aria-label', has ? 'Lägg till bild eller fil' : 'Håll för att spela in med Röstskydd');
+  noteButton.innerHTML = has ? I.up : I.lock;
+  if (has) noteButton.removeAttribute('aria-pressed');
+  else noteButton.setAttribute('aria-pressed', String(mode === 'note'));
+  const label = has ? (mode === 'note' ? 'Kryptera och skicka' : 'Skicka')
+    : (mode === 'note' ? 'Engångsanteckning på – tryck för vanligt meddelande' : 'Engångsanteckning');
+  noteButton.setAttribute('aria-label', label);
+  noteButton.title = label;
+}
 function setMode(m) {
   mode = m; composer.dataset.mode = m;
-  const nb = $('#noteBtn');
-  nb.setAttribute('aria-pressed', m === 'note');
-  nb.setAttribute('aria-label', m === 'note' ? 'Engångsanteckning på – tryck för vanligt meddelande' : 'Engångsanteckning');
   msg.placeholder = m === 'note' ? 'Hemlig anteckning…' : 'Meddelande';
-  sendBtn.innerHTML = m === 'note' ? I.lock : I.up;
-  sendBtn.setAttribute('aria-label', m === 'note' ? 'Kryptera och skicka' : 'Skicka');
+  syncComposerButtons();
 }
-$('#noteBtn').addEventListener('click', () => setMode(mode === 'note' ? 'text' : 'note'));
+const composerEditing = () => document.activeElement === msg || document.activeElement === $('#pwInput');
+// The same DOM button stays in place. Pointer presses must not blur the focused iOS editor.
+noteButton.addEventListener('pointerdown', e => { if (composerEditing()) e.preventDefault(); });
+noteButton.addEventListener('click', () => {
+  if (composerHasText()) { submit(); return; }
+  const editing = composerEditing();
+  setMode(mode === 'note' ? 'text' : 'note');
+  if (editing) msg.focus({preventScroll:true});
+});
 const syncChatInset = () => {
   const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
   // Reserve the entire floating composer, its bottom margin and the gap above it.
@@ -1070,36 +1083,52 @@ const syncChatInset = () => {
 new ResizeObserver(syncChatInset).observe(composer);
 /* RABBIT RELAY: Keyboard state sync for single-capsule composer */
 (() => {
+  let nativeOpen = null;
   const syncComposerKb = () => {
     if (!composer || !msg) return;
     const vv = window.visualViewport;
     const vvOpen = vv ? (window.innerHeight - vv.height > 120) : false;
-    const active = document.activeElement === msg || vvOpen;
+    const active = nativeOpen === null ? (composerEditing() || vvOpen) : nativeOpen;
     composer.classList.toggle('kb-open', active);
-    // SwiftUI already resizes the WKWebView above the keyboard accessory bar.
-    // Never apply an additional visualViewport translation.
     syncChatInset();
   };
+  // UIKit owns vertical motion through UIKeyboardLayoutGuide, not a second CSS lift.
+  window.rabbitNativeKeyboard = (open, duration, curve) => {
+    nativeOpen = Boolean(open);
+    composer.style.setProperty('--kb-duration', Math.max(0, Number(duration) || 0) + 's');
+    composer.style.setProperty('--kb-curve', ['ease-in-out','ease-in','ease-out','linear'][curve] || 'ease-in-out');
+    syncComposerKb();
+  };
   composer.addEventListener('transitionend', syncChatInset);
-  msg.addEventListener('focus', syncComposerKb);
-  msg.addEventListener('blur', () => setTimeout(syncComposerKb, 40));
+  document.addEventListener('focusin', () => {
+    if (composerEditing() && nativeOpen !== true) { nativeOpen = null; syncComposerKb(); }
+  });
+  document.addEventListener('focusout', () => setTimeout(syncComposerKb, 0));
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', syncComposerKb);
     window.visualViewport.addEventListener('scroll', syncComposerKb);
   }
+  window.addEventListener('resize', syncChatInset);
 })();
 
-$$('#ttl button').forEach(b => b.addEventListener('click', () => {
-  ttl = b.dataset.ttl; $$('#ttl button').forEach(x => x.setAttribute('aria-checked', x === b));
-}));
+$$('#ttl button').forEach(b => {
+  b.addEventListener('pointerdown', e => { if (composerEditing()) e.preventDefault(); });
+  b.addEventListener('click', () => {
+    ttl = b.dataset.ttl; $$('#ttl button').forEach(x => x.setAttribute('aria-checked', x === b));
+  });
+});
+$('#pwToggle').addEventListener('pointerdown', e => { if (composerEditing()) e.preventDefault(); });
 $('#pwToggle').addEventListener('change', e => {
-  const pi = $('#pwInput'); pi.disabled = !e.target.checked;
-  if (e.target.checked) pi.focus(); else pi.value = '';
+  const pi = $('#pwInput');
+  if (e.target.checked) { pi.disabled = false; pi.focus({preventScroll:true}); }
+  else {
+    if (document.activeElement === pi) msg.focus({preventScroll:true});
+    pi.value = ''; pi.disabled = true;
+  }
 });
 function autosize() {
   msg.style.height = 'auto'; msg.style.height = Math.min(msg.scrollHeight, 110) + 'px';
-  const has = msg.value.trim().length > 0;
-  sendBtn.classList.toggle('show', has); sendBtn.tabIndex = has ? 0 : -1;
+  syncComposerButtons();
 }
 msg.addEventListener('input', () => {
   autosize();
@@ -1114,7 +1143,6 @@ msg.addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229) return;
   e.preventDefault(); submit();
 });
-sendBtn.addEventListener('click', submit);
 
 async function submit() {
   const text = msg.value.trim();
@@ -1193,6 +1221,7 @@ const profiles = ['vind','radio','skugga','dimma','ren'];
 let selectedProfile = 'dimma';
 try { const saved = localStorage.getItem('rabbitVoiceProfile'); if (profiles.includes(saved)) selectedProfile = saved; } catch {}
 let rec = null, pendingVoiceCommit = false, reviewClip = null, activeVoiceButton = null;
+let discardingClipID = null, pendingVoiceSend = null;
 const review = $('#vsReview'), receiptView = $('#vsShred');
 const vsHome = vs.parentElement, vsBackdrop = $('#vsBackdrop');
 function syncVoiceFocus(state) {
@@ -1214,6 +1243,7 @@ function setReviewPlayback(playing) {
     : '<path d="M8 5v14l11-7z"/>';
 }
 $('#vsCloseBtn').addEventListener('click', () => {
+  if (pendingVoiceSend || discardingClipID) return;
   if (typeof discardReview === 'function') discardReview();
   receiptView.textContent = '';
   vs.classList.remove('show');
@@ -1246,7 +1276,7 @@ function setVState(state) {
     state === 'muted' ? 'Inspelningen avbröts' : 'Håll kvar för att spela in · ← dra för att avbryta';
 }
 function startRec(x) {
-  if (rec || pendingVoiceCommit || reviewClip || vs.dataset.s === 'shredded') return;
+  if (composerHasText() || rec || pendingVoiceCommit || reviewClip || pendingVoiceSend || discardingClipID) return;
   if (!window.webkit?.messageHandlers?.rabbitAudio) return toast('Native ljudkedja saknas', I.info);
   rec = { x0:x, t0:Date.now(), txStart:0, ready:false, cancelled:false };
   receiptView.textContent = '';
@@ -1273,35 +1303,45 @@ function endRec() {
   if (!rec) return;
   clearInterval(rec.iv);
   const duration = rec.txStart ? Date.now() - rec.txStart : 0;
-  const valid = rec.ready && !rec.cancelled && duration >= 600;
+  const valid = rec.ready && !rec.cancelled && duration >= 300;
   rec = null;
   mic.classList.remove('holding','muted'); island.classList.remove('live');
   if (!valid) {
     nativeAudio({action:'cancelRecording'});
-    vs.classList.remove('show'); syncVoiceFocus('idle');
+    vs.classList.remove('show'); setVState('idle');
     toast('Inspelningen avbröts', I.ban);
     return;
   }
   pendingVoiceCommit = true;
   nativeAudio({action:'stopAndCommitRecording'});
 }
-mic.addEventListener('pointerdown', e => { e.preventDefault(); mic.setPointerCapture(e.pointerId); startRec(e.clientX); });
+function composerAttachment() {
+  if (!composerHasText()) return;
+  if (mode === 'note') { toast('Bilder och filer stöds ännu inte i engångsanteckningar.', I.info); return; }
+  toast('Krypterade bilder och filer kommer i nästa uppdatering.', I.info);
+}
+mic.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (composerHasText()) return;
+  mic.setPointerCapture(e.pointerId); startRec(e.clientX);
+});
+mic.addEventListener('click', composerAttachment);
 mic.addEventListener('pointermove', e => moveRec(e.clientX));
 mic.addEventListener('pointerup', endRec);
 mic.addEventListener('pointercancel', () => { if (rec) { rec.cancelled = true; endRec(); } });
-mic.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); startRec(0); } });
+mic.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); if (composerHasText()) composerAttachment(); else startRec(0); } });
 mic.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') endRec(); });
 mic.addEventListener('contextmenu', e => e.preventDefault());
 function discardReview() {
-  if (!reviewClip) return;
+  if (!reviewClip || pendingVoiceSend || discardingClipID) return;
   const id = reviewClip.id;
-  reviewClip = null;
+  discardingClipID = id;
   nativeAudio({action:'stopVoiceClip'});
   nativeAudio({action:'discardClip',clipId:id});
 }
 $('#vsDiscardBtn').addEventListener('click', discardReview);
 $('#vsPlayBtn').addEventListener('click', () => {
-  if (!reviewClip) return;
+  if (!reviewClip || pendingVoiceSend || discardingClipID) return;
   if (reviewClip.playing) {
     nativeAudio({action:'stopVoiceClip'});
     reviewClip.playing = false;
@@ -1314,20 +1354,18 @@ $('#vsPlayBtn').addEventListener('click', () => {
   }
 });
 $('#vsSendBtn').addEventListener('click', () => {
-  if (!reviewClip) return;
-  const clip = reviewClip;
-  reviewClip = null; vs.classList.remove('show');
-  syncVoiceFocus('idle');
-  nativeAudio({action:'stopVoiceClip'});
-  const r = addVoice(clip.duration,clip.id,clip.profile,'out');
-  if (hasActivePeer && window.webkit?.messageHandlers?.rabbitRelay) {
-    const cid = 'm' + (++relaySeq);
-    r.appendChild(metaLine('Krypterad · skickar…', I.lock));
-    relayPending[cid] = r;
-    window.webkit.messageHandlers.rabbitRelay.postMessage({ action: 'sendVoice', clipId: clip.id, clientMsgID: cid });
-    return;
+  if (!reviewClip || pendingVoiceSend || discardingClipID) return;
+  if (!hasActivePeer || !window.webkit?.messageHandlers?.rabbitRelay) {
+    toast('Ingen aktiv mottagare vald.', I.ban); return;
   }
-  later(() => alexReply(),400);
+  const cid = 'm' + (++relaySeq);
+  pendingVoiceSend = {cid, clip: reviewClip};
+  reviewClip.playing = false;
+  setReviewPlayback(false);
+  nativeAudio({action:'stopVoiceClip'});
+  toast('Krypterar och skickar röstmeddelandet…', I.lock);
+  // Do not create a chat bubble until the relay has accepted the encrypted envelope.
+  window.webkit.messageHandlers.rabbitRelay.postMessage({ action: 'sendVoice', clipId: reviewClip.id, clientMsgID: cid });
 });
 window.rabbitNativeStopRecording = () => endRec();
 window.rabbitNativeSelectVoiceFilter = raw => {
@@ -1381,18 +1419,23 @@ window.rabbitNativeAudioEvent = event => {
     vs.classList.add('show'); setVState('review');
     setReviewPlayback(false);
   } else if (event.event === 'audioDiscarded') {
-    receiptView.textContent = 'Ljudbuffert makulerad · 0 bytes kvar i aktiv klippbuffert · Nyckelsession roterad · ID #'+event.receipt;
-    vs.classList.add('show'); setVState('shredded');
-
+    if (event.clipId !== discardingClipID) return;
+    discardingClipID = null; reviewClip = null; pendingVoiceCommit = false;
+    receiptView.textContent = '';
+    mic.classList.remove('holding','muted'); island.classList.remove('live');
+    vs.classList.remove('show'); setReviewPlayback(false); setVState('idle');
+    toast('Röstklippet kastades', I.trash);
   } else if (event.event === 'audioCancelled') {
     if (event.receipt) receiptView.textContent = 'Inspelning avbruten · ID #'+event.receipt;
   } else if (event.event === 'audioPurged') {
-    reviewClip = null; pendingVoiceCommit = false;
+    reviewClip = null; pendingVoiceCommit = false; discardingClipID = null; pendingVoiceSend = null;
     if (rec) { clearInterval(rec.iv); rec = null; }
-    vs.classList.remove('show'); syncVoiceFocus('idle');
+    mic.classList.remove('holding','muted'); island.classList.remove('live');
+    vs.classList.remove('show'); setVState('idle');
   } else if (event.event === 'audioError') {
     pendingVoiceCommit = false;
     if (rec) { rec.cancelled = true; endRec(); }
+    if (!reviewClip) { vs.classList.remove('show'); setVState('idle'); }
     toast(event.message || 'Ljudkedjan blockerades', I.ban);
   } else if (event.event === 'audioStopped') {
     if (reviewClip) reviewClip.playing = false;
@@ -1527,12 +1570,26 @@ window.rabbitNativeRelayEvent = ev => {
   if (ev.event === 'relayTransport') {
     setRelayStatus(Boolean(ev.connected), ev.message);
   } else if (ev.event === 'relaySent') {
+    if (pendingVoiceSend?.cid === ev.clientMsgID) {
+      const clip = pendingVoiceSend.clip;
+      pendingVoiceSend = null; reviewClip = null;
+      vs.classList.remove('show'); setVState('idle');
+      const sentRow = addVoice(clip.duration,clip.id,clip.profile,'out');
+      sentRow.appendChild(metaLine('Skickat till Rabbit Relay', I.check));
+      armBurn(sentRow);
+      return;
+    }
     const r = relayPending[ev.clientMsgID]; delete relayPending[ev.clientMsgID];
     const m = r?.querySelector('.meta');
     if (m) m.innerHTML = I.check + 'Levererat via Rabbit Relay';
     // Ett skickat meddelande börjar räkna ned först när det faktiskt är levererat.
     if (r) armBurn(r);
   } else if (ev.event === 'relayError') {
+    if (pendingVoiceSend?.cid === ev.clientMsgID) {
+      pendingVoiceSend = null;
+      toast(ev.message || 'Röstmeddelandet kunde inte skickas', I.ban);
+      return;
+    }
     const r = relayPending[ev.clientMsgID]; delete relayPending[ev.clientMsgID];
     const m = r?.querySelector('.meta');
     if (m) m.innerHTML = I.ban + esc(ev.message || 'Kunde inte skickas');
@@ -1735,6 +1792,7 @@ function wipeDOM() {
   vs.setAttribute('aria-hidden', 'true');
   vsBackdrop.classList.remove('show');
   seenEnvelopes.clear();
+  pendingVoiceSend = null; discardingClipID = null;
   Object.keys(relayPending).forEach(k => { delete relayPending[k]; });
 }
 window.rabbitNativeWipeDOM = wipeDOM;
