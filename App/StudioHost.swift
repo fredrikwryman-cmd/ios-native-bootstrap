@@ -59,6 +59,9 @@ final class StudioBridge: ObservableObject {
     private var activeReaderID: String?
     private let audio = AudioPipeline()
     private var clips: [String: AudioPipeline.Clip] = [:]
+    // A retry reuses the already sealed envelope and its ID, never advances the ratchet again.
+    private var voiceEnvelopes: [String: (queue: String, envelope: EncryptedEnvelope)] = [:]
+    private var voiceSending: Set<String> = []
     private var audioGeneration: UInt64 = 0
     private var audioStarting = false
     private var audioReady = false
@@ -226,6 +229,7 @@ final class StudioBridge: ObservableObject {
         audioStarting = false; audioReady = false; audioCancelled = true
         audio.cancel()
         clearVoicePresentation()
+        voiceEnvelopes.removeAll(); voiceSending.removeAll()
         for id in Array(clips.keys) {
             if var clip = clips.removeValue(forKey: id) { clip.zeroize() }
         }
@@ -370,6 +374,12 @@ final class StudioBridge: ObservableObject {
                                     completionHandler: nil)
     }
 
+    func syncComposerKeyboard(open: Bool, notification: Notification) {
+        let duration = (notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0.25
+        let curve = (notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.intValue ?? 0
+        webView?.evaluateJavaScript("window.rabbitNativeKeyboard && window.rabbitNativeKeyboard(\(open), \(duration), \(curve));", completionHandler: nil)
+    }
+
     func setChatActive(_ active: Bool) {
         chatActive = active
         webView?.evaluateJavaScript("window.rabbitNativeChatActive = \(active ? "true" : "false");", completionHandler: nil)
@@ -487,19 +497,13 @@ final class StudioBridge: ObservableObject {
                 }
             }
         case "sendVoice":
-            guard let peer = ContactStore.shared.activeContact else {
-                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Ingen aktiv mottagare vald."])
+            guard !captureBlocked, let peer = ContactStore.shared.activeContact else {
+                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Ingen aktiv mottagare vald eller sändning blockerad."])
                 return
             }
             guard let clipID = payload["clipId"] as? String,
-                  var clip = clips.removeValue(forKey: clipID) else {
-                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Röstklippet saknas eller har rensats."])
-                return
-            }
-            if voiceClipID == clipID { clearVoicePresentation() }
-            defer { clip.zeroize() }
-            guard IdentityManager.shared.ownFingerprint == startFingerprint else {
-                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
+                  voiceClipID == clipID, let clip = clips[clipID], !voiceSending.contains(clipID) else {
+                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Röstklippet saknas eller skickas redan."])
                 return
             }
             let session = ContactStore.shared.ratchetSession(for: peer.id)
@@ -509,28 +513,45 @@ final class StudioBridge: ObservableObject {
             }
             let sealedEnv: EncryptedEnvelope
             do {
-                sealedEnv = try CryptoEnvelopeEngine.sealVoice(samples: clip.samples, sampleRate: clip.rate, profile: clip.profile.rawValue, toQueue: outbox, recipientDHPubBase64: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64, ratchet: session)
+                if let cached = voiceEnvelopes[clipID] {
+                    guard cached.queue == outbox else { throw CryptoEnvelopeEngine.EnvelopeError.invalidRecipientKey }
+                    sealedEnv = cached.envelope
+                } else {
+                    // This is the verified, voice-protected clip, never raw microphone audio.
+                    sealedEnv = try CryptoEnvelopeEngine.sealVoice(samples: clip.samples, sampleRate: clip.rate, profile: clip.profile.rawValue, toQueue: outbox, recipientDHPubBase64: peer.dhPubBase64, recipientSigPubBase64: peer.sigPubBase64, ratchet: session)
+                    voiceEnvelopes[clipID] = (outbox, sealedEnv)
+                }
             } catch PaddedEnvelopeFrame.FrameError.payloadTooLarge {
-                // ETAPP 09: klippet ryms inte i den stora hinken, vilket inte är ett krypteringsfel.
-                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Röstklippet är för långt (max 64 KB)."])
+                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Röstklippet ryms inte i det krypterade kuvertet. Spela in ett kortare klipp."])
                 return
             } catch {
-                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Röstmeddelandet kunde inte krypteras."])
+                pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Röstmeddelandet kunde inte kodas eller krypteras."])
                 return
             }
+            voiceSending.insert(clipID)
+            let generation = audioGeneration
             Task {
+                defer { voiceSending.remove(clipID) }
                 do {
                     await RelayJitter.wait()
-                    guard IdentityManager.shared.ownFingerprint == startFingerprint else {
-                        pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Identiteten har ändrats. Sändningen avbröts."])
+                    guard audioGeneration == generation, !captureBlocked,
+                          IdentityManager.shared.ownFingerprint == startFingerprint,
+                          voiceClipID == clipID, ContactStore.shared.activeContact?.id == peer.id else {
+                        if audioGeneration == generation {
+                            pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Sändningen avbröts."])
+                        }
                         return
                     }
                     try await RelayClient.shared.send(sealedEnv, toQueue: outbox)
+                    guard audioGeneration == generation, voiceClipID == clipID,
+                          ContactStore.shared.activeContact?.id == peer.id else { return }
+                    voiceEnvelopes.removeValue(forKey: clipID)
+                    // Retain the protected audio in RAM for the outgoing bubble, until burn/purge.
+                    clearVoicePresentation()
                     pushRelay(["event": "relaySent", "clientMsgID": clientMsgID, "envelopeID": sealedEnv.envelopeID])
-                } catch let err as RelayError {
-                    pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": err.localizedDescription])
                 } catch {
-                    pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": "Röstmeddelandet kunde inte skickas."])
+                    guard audioGeneration == generation, voiceClipID == clipID else { return }
+                    pushRelay(["event": "relayError", "clientMsgID": clientMsgID, "message": (error as? RelayError)?.localizedDescription ?? "Röstmeddelandet kunde inte skickas."])
                 }
             }
         case "fetchInbox":
@@ -781,10 +802,10 @@ final class StudioBridge: ObservableObject {
                 send(["event": "audioError", "message": "Inget verifierat röstljud kunde sparas."])
             }
         case "discardClip":
-            guard let id = payload["clipId"] as? String,
-                  var clip = clips.removeValue(forKey: id) else { return }
+            guard let id = payload["clipId"] as? String, !voiceSending.contains(id) else { return }
             audio.stopPlayback()
-            clip.zeroize()
+            if var clip = clips.removeValue(forKey: id) { clip.zeroize() }
+            voiceEnvelopes.removeValue(forKey: id)
             if voiceClipID == id { clearVoicePresentation() }
             send(["event": "audioDiscarded", "clipId": id, "receipt": receipt()])
         case "playVoiceClip":
@@ -825,6 +846,7 @@ final class StudioBridge: ObservableObject {
             // ETAPP 14: a burned voice message must go from RAM too, not only from the DOM.
             guard let id = payload["clipId"] as? String else { return }
             if var clip = clips.removeValue(forKey: id) { clip.zeroize() }
+            voiceEnvelopes.removeValue(forKey: id)
             if voiceClipID == id { clearVoicePresentation() }
             audio.stopPlayback()
         default: break
@@ -1026,7 +1048,7 @@ private struct StudioWebView: UIViewRepresentable {
     @ObservedObject var bridge: StudioBridge
     func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> UIView {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.websiteDataStore = .nonPersistent()
@@ -1048,10 +1070,24 @@ private struct StudioWebView: UIViewRepresentable {
         } else {
             webView.loadHTMLString("<html lang='sv'><body>Designresurs saknas i app-paketet.</body></html>", baseURL: nil)
         }
-        return webView
+        // One owner of the vertical keyboard layout: UIKit follows the system keyboard's
+        // animation, including WKWebView's white accessory row. The closed guide is the
+        // physical bottom (not the safe area), preserving the existing 46.17pt gap.
+        let container = UIView(frame: .zero)
+        container.backgroundColor = .clear
+        container.keyboardLayoutGuide.usesBottomSafeArea = false
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(webView)
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: container.topAnchor),
+            webView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            webView.bottomAnchor.constraint(equalTo: container.keyboardLayoutGuide.topAnchor)
+        ])
+        return container
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: UIView, context: Context) {}
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         let bridge: StudioBridge
@@ -1198,6 +1234,13 @@ struct StudioChatScreen: View {
                 .animation(.spring(response: 0.35, dampingFraction: 0.82), value: bridge.voicePhase)
             }
             .ignoresSafeArea(.container, edges: .bottom)
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+                bridge.syncComposerKeyboard(open: true, notification: note)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { note in
+                bridge.syncComposerKeyboard(open: false, notification: note)
+            }
             .toolbar(.hidden, for: .navigationBar)
             .toolbar(.hidden, for: .tabBar)
             .onAppear {
