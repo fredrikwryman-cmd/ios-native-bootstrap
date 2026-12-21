@@ -45,6 +45,8 @@ jobs:
         run: python3 tests/export-compliance.test.py
       - name: StudioBridge regression tests
         run: node --test tests/studio-bridge.test.mjs
+      - name: Composer geometry regression tests
+        run: python3 tests/composer-capsule.test.py
       - name: Etapp 19 avatar asset checks
         run: python3 tests/etapp19-assets.test.py
       - name: Cache verified Tor xcframework
