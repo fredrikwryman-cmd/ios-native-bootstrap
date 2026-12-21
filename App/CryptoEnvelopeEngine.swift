@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import AVFoundation
 import Security
 
 // ETAPP 10: pairwise one-way queues. There are no global user IDs any more. A queue is addressed by
@@ -560,6 +561,138 @@ enum SystemNotice: String, CaseIterable, Equatable {
     case typing
 }
 
+/// In-memory AAC-LC for already voice-protected samples. The encrypted inner message carries
+/// packet lengths and encoder metadata; the relay still sees exactly the existing padded buckets.
+private struct CompactVoice: Codable {
+    static let rate = 24_000.0
+    static let maxBytes = 44_000
+    static let maxFrames = 24_000 * 120
+    let bytes: Data
+    let packetSizes: [Int]
+    let cookie: Data?
+    let frames: Int
+    let leadingFrames: Int
+
+    private static func formats() throws -> (AVAudioFormat, AVAudioFormat) {
+        guard let pcm = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
+              let aac = AVAudioFormat(settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: rate,
+                AVNumberOfChannelsKey: 1
+              ]) else { throw CryptoEnvelopeEngine.EnvelopeError.invalidPayload }
+        return (pcm, aac)
+    }
+
+    static func encode(_ samples: [Float], rate sourceRate: Double) throws -> CompactVoice {
+        let (pcm, aac) = try formats()
+        guard let converter = AVAudioConverter(from: pcm, to: aac),
+              converter.maximumOutputPacketSize > 0 else { throw CryptoEnvelopeEngine.EnvelopeError.invalidPayload }
+        converter.bitRate = 24_000
+        let frames = Int((Double(samples.count) * rate / sourceRate).rounded())
+        guard frames > 0, frames <= maxFrames else { throw PaddedEnvelopeFrame.FrameError.payloadTooLarge }
+        let maxPacket = converter.maximumOutputPacketSize
+        let compressed = AVAudioCompressedBuffer(format: aac, packetCapacity: 32, maximumPacketSize: maxPacket)
+        var cursor = 0
+        var output = Data()
+        var sizes: [Int] = []
+        var finished = false
+        // At most about 2,813 AAC packets for the existing 120 second recording bound.
+        for _ in 0..<512 {
+            compressed.packetCount = 0; compressed.byteLength = 0
+            var conversionError: NSError?
+            let status = converter.convert(to: compressed, error: &conversionError) { requested, state in
+                guard cursor < frames else { state.pointee = .endOfStream; return nil }
+                let count = min(max(1, Int(requested)), frames - cursor)
+                guard let input = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(count)),
+                      let channel = input.floatChannelData?[0] else { state.pointee = .noDataNow; return nil }
+                input.frameLength = AVAudioFrameCount(count)
+                // Box-filter resampling preserves duration and removes high-frequency input before
+                // the speech encoder. This happens only AFTER the authenticated audio gate.
+                for i in 0..<count {
+                    let start = min(samples.count - 1, Int(Double(cursor + i) * sourceRate / rate))
+                    let end = min(samples.count, max(start + 1, Int(Double(cursor + i + 1) * sourceRate / rate)))
+                    var sum: Float = 0
+                    for j in start..<end { sum += samples[j] }
+                    channel[i] = max(-1, min(1, sum / Float(end - start)))
+                }
+                cursor += count
+                state.pointee = .haveData
+                return input
+            }
+            guard conversionError == nil, status != .error else { throw CryptoEnvelopeEngine.EnvelopeError.invalidPayload }
+            if compressed.packetCount > 0 {
+                guard let descriptions = compressed.packetDescriptions else { throw CryptoEnvelopeEngine.EnvelopeError.invalidPayload }
+                for i in 0..<Int(compressed.packetCount) {
+                    let packet = descriptions[i]
+                    let offset = Int(packet.mStartOffset), size = Int(packet.mDataByteSize)
+                    guard offset >= 0, size > 0, offset + size <= Int(compressed.byteLength) else { throw CryptoEnvelopeEngine.EnvelopeError.invalidPayload }
+                    guard output.count + size <= maxBytes else { throw PaddedEnvelopeFrame.FrameError.payloadTooLarge }
+                    output.append(compressed.data.assumingMemoryBound(to: UInt8.self).advanced(by: offset), count: size)
+                    sizes.append(size)
+                }
+                memset(compressed.data, 0, Int(compressed.byteLength))
+            }
+            if status == .endOfStream { finished = true; break }
+            if status == .inputRanDry { throw CryptoEnvelopeEngine.EnvelopeError.invalidPayload }
+        }
+        guard finished, cursor == frames, !output.isEmpty else { throw CryptoEnvelopeEngine.EnvelopeError.invalidPayload }
+        return CompactVoice(bytes: output, packetSizes: sizes, cookie: converter.magicCookie,
+                            frames: frames, leadingFrames: Int(converter.primeInfo.leadingFrames))
+    }
+
+    func decode() throws -> [Float] {
+        let (pcm, aac) = try Self.formats()
+        guard frames > 0, frames <= Self.maxFrames, (0...8192).contains(leadingFrames),
+              !bytes.isEmpty, bytes.count <= Self.maxBytes, !packetSizes.isEmpty, packetSizes.count <= 3000,
+              packetSizes.allSatisfy({ (1...8192).contains($0) }),
+              packetSizes.reduce(0, +) == bytes.count, (cookie?.count ?? 0) <= 1024,
+              let converter = AVAudioConverter(from: aac, to: pcm),
+              let output = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: 4096),
+              let maxPacket = packetSizes.max() else { throw CryptoEnvelopeEngine.EnvelopeError.invalidPayload }
+        if let cookie { converter.magicCookie = cookie }
+        var packetIndex = 0, byteIndex = 0
+        var samples: [Float] = []
+        var finished = false
+        for _ in 0..<1024 {
+            output.frameLength = 0
+            var conversionError: NSError?
+            let status = converter.convert(to: output, error: &conversionError) { requested, state in
+                guard packetIndex < packetSizes.count else { state.pointee = .endOfStream; return nil }
+                let count = min(32, max(1, Int(requested)), packetSizes.count - packetIndex)
+                let input = AVAudioCompressedBuffer(format: aac, packetCapacity: AVAudioPacketCount(count), maximumPacketSize: maxPacket)
+                guard let desc = input.packetDescriptions else { state.pointee = .noDataNow; return nil }
+                var offset = 0
+                bytes.withUnsafeBytes { raw in
+                    for i in 0..<count {
+                        let size = packetSizes[packetIndex + i]
+                        input.data.advanced(by: offset).copyMemory(from: raw.baseAddress!.advanced(by: byteIndex + offset), byteCount: size)
+                        desc[i] = AudioStreamPacketDescription(mStartOffset: Int64(offset), mVariableFramesInPacket: 0, mDataByteSize: UInt32(size))
+                        offset += size
+                    }
+                }
+                input.packetCount = AVAudioPacketCount(count); input.byteLength = UInt32(offset)
+                packetIndex += count; byteIndex += offset
+                state.pointee = .haveData
+                return input
+            }
+            guard conversionError == nil, status != .error, let channel = output.floatChannelData?[0] else { throw CryptoEnvelopeEngine.EnvelopeError.invalidPayload }
+            for i in 0..<Int(output.frameLength) {
+                guard channel[i].isFinite else { throw CryptoEnvelopeEngine.EnvelopeError.invalidPayload }
+                samples.append(max(-1, min(1, channel[i])))
+            }
+            guard samples.count <= frames + leadingFrames + 8192 else { throw CryptoEnvelopeEngine.EnvelopeError.invalidPayload }
+            if status == .endOfStream { finished = true; break }
+            if status == .inputRanDry { throw CryptoEnvelopeEngine.EnvelopeError.invalidPayload }
+        }
+        guard finished, packetIndex == packetSizes.count, samples.count >= frames else { throw CryptoEnvelopeEngine.EnvelopeError.invalidPayload }
+        // Some platform converters remove priming themselves. Only trim as much as actually exists.
+        let skip = min(leadingFrames, samples.count - frames)
+        let result = Array(samples[skip..<(skip + frames)])
+        for i in samples.indices { samples[i] = 0 }
+        return result
+    }
+}
+
 final class CryptoEnvelopeEngine {
     enum EnvelopeError: Error { case invalidRecipientKey, invalidSignature, recipientMismatch, corruptedCiphertext, invalidPayload }
     private struct InnerMessage: Codable {
@@ -573,6 +706,7 @@ final class CryptoEnvelopeEngine {
         let ratchetPub: String?
         // ETAPP 15: only an introduction carries this, and only when both sides can do ML-KEM.
         let kemCiphertext: String?
+        var compactVoice: CompactVoice? = nil // optional: legacy PCM messages still decode
     }
     // ETAPP 11: `ratchet` is absent only on an introduction. Every other envelope carries one, and the
     // signature covers it, so the format cannot be downgraded to the unratcheted Etapp 10 shape.
@@ -618,7 +752,15 @@ final class CryptoEnvelopeEngine {
     }
 
     static func sealVoice(samples: [Float], sampleRate: Double, profile: String, toQueue queueId: String, recipientDHPubBase64: String, recipientSigPubBase64: String, sender: IdentityManager = .shared, ratchet: RatchetSession?) throws -> EncryptedEnvelope {
-        guard !samples.isEmpty, (8_000...192_000).contains(sampleRate) else { throw EnvelopeError.invalidPayload }
+        guard !samples.isEmpty, (8_000...192_000).contains(sampleRate),
+              samples.count <= 48_000 * 120, samples.allSatisfy({ $0.isFinite }) else { throw EnvelopeError.invalidPayload }
+        // Keep the legacy PCM wire format for tiny clips. Longer clips use Apple's speech-suitable
+        // AAC-LC encoder before entering exactly the same signed, ratcheted, padded E2EE path.
+        if samples.count > 20_000 {
+            let compressed = try CompactVoice.encode(samples, rate: sampleRate)
+            let inner = InnerMessage(kind: "voice", text: nil, pcm16Base64: nil, sampleRate: CompactVoice.rate, voiceProfile: profile, replyQueueId: nil, replyFetchToken: nil, ratchetPub: nil, kemCiphertext: nil, compactVoice: compressed)
+            return try seal(inner: inner, kind: "voice", toQueue: queueId, recipientDHPubBase64: recipientDHPubBase64, recipientSigPubBase64: recipientSigPubBase64, sender: sender, ratchet: ratchet)
+        }
         var pcm16 = Data(capacity: samples.count * 2)
         for s in samples {
             let clamped = max(-1.0, min(1.0, s))
@@ -774,13 +916,25 @@ final class CryptoEnvelopeEngine {
         case "cover":
             // Noise, and nothing else may hide in it: a dummy whose payload is not exactly the token is
             // treated as a malformed envelope rather than silently swallowed.
-            guard inner.text == CoverTraffic.marker, inner.pcm16Base64 == nil, inner.replyQueueId == nil,
+            guard inner.text == CoverTraffic.marker, inner.pcm16Base64 == nil, inner.compactVoice == nil, inner.replyQueueId == nil,
                   inner.ratchetPub == nil, inner.kemCiphertext == nil else { throw EnvelopeError.invalidPayload }
             result = DecryptedPayload(envelopeID: envelope.envelopeID, kind: "cover", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: nil, audioSamples: nil, sampleRate: nil, voiceProfile: nil, replyQueue: nil, ratchetPub: nil, kemCiphertext: nil, createdAt: envelope.createdAt)
         case "voice":
-            guard let b64 = inner.pcm16Base64, let pcmData = Data(base64Encoded: b64), pcmData.count % 2 == 0, let rate = inner.sampleRate else { throw EnvelopeError.invalidPayload }
-            var floats: [Float] = []; floats.reserveCapacity(pcmData.count / 2)
-            pcmData.withUnsafeBytes { rawBuf in let ptr = rawBuf.bindMemory(to: Int16.self); for i in 0..<ptr.count { floats.append(Float(Int16(littleEndian: ptr[i])) / 32767.0) } }
+            guard let rate = inner.sampleRate, (8_000...192_000).contains(rate) else { throw EnvelopeError.invalidPayload }
+            let floats: [Float]
+            if let compact = inner.compactVoice {
+                guard inner.pcm16Base64 == nil, rate == CompactVoice.rate else { throw EnvelopeError.invalidPayload }
+                floats = try compact.decode()
+            } else {
+                guard let b64 = inner.pcm16Base64, let pcmData = Data(base64Encoded: b64),
+                      !pcmData.isEmpty, pcmData.count % 2 == 0 else { throw EnvelopeError.invalidPayload }
+                var legacy: [Float] = []; legacy.reserveCapacity(pcmData.count / 2)
+                pcmData.withUnsafeBytes { rawBuf in
+                    let ptr = rawBuf.bindMemory(to: Int16.self)
+                    for i in 0..<ptr.count { legacy.append(Float(Int16(littleEndian: ptr[i])) / 32767.0) }
+                }
+                floats = legacy
+            }
             result = DecryptedPayload(envelopeID: envelope.envelopeID, kind: "voice", senderDHPub: signed.senderDHPub, senderSigPub: signed.senderSigPub, text: nil, audioSamples: floats, sampleRate: rate, voiceProfile: inner.voiceProfile ?? "dimma", replyQueue: nil, ratchetPub: nil, kemCiphertext: nil, createdAt: envelope.createdAt)
         default: throw EnvelopeError.invalidPayload
         }
