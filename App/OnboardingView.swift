@@ -21,7 +21,7 @@ struct OnboardingView: View {
         ZStack {
             Color(uiColor: .systemBackground).ignoresSafeArea()
             VStack(spacing: 0) {
-                progressBar
+                if step != .intro { progressBar }
                 Group {
                     switch step {
                     case .intro: intro
@@ -53,20 +53,7 @@ struct OnboardingView: View {
     // MARK: Step 1
 
     private var intro: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            Image(systemName: "lock.shield.fill")
-                .font(.system(size: 112))
-                .foregroundStyle(.green)
-                .accessibilityLabel("Skyddad kommunikation")
-            Spacer(minLength: 0)
-            Button { step = .unlockGesture } label: {
-                Text("Välj upplåsningsgest").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent).tint(.green).controlSize(.large)
-        }
-        .padding(.horizontal, 28)
-        .padding(.bottom, 32)
+        RabbitWelcomeView { step = .unlockGesture }
     }
 
     // MARK: Steps 2 and 3
@@ -278,6 +265,187 @@ struct ProfileEditor: View {
         await MainActor.run {
             problem = profiles.storeStrippedAvatar(stripped) ? nil : "Bilden kunde inte sparas."
             picked = nil
+        }
+    }
+}
+
+private struct RabbitWelcomeView: View {
+    let continueToGesture: () -> Void
+    @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 46
+
+    private let ink = Color(red: 0.102, green: 0.094, blue: 0.125)
+    private let paper = Color(red: 0.980, green: 0.976, blue: 0.988)
+    private let lime = Color(red: 0.761, green: 0.988, blue: 0.157)
+
+    var body: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        RabbitWelcomeRabbit(monochrome: true)
+                            .frame(width: 26, height: 26)
+                            .accessibilityHidden(true)
+                        Text("RABBITNOTES")
+                            .font(.system(.headline, design: .default, weight: .black))
+                            .fontWidth(.condensed)
+                        Spacer(minLength: 12)
+                        Text("1 av 4")
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(ink.opacity(0.65))
+                    }
+                    .padding(.top, 14)
+
+                    HStack(spacing: 6) {
+                        ForEach(0..<4) { index in
+                            Capsule()
+                                .fill(index == 0 ? lime : ink.opacity(0.12))
+                                .frame(height: 4)
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Steg 1 av 4")
+                    .padding(.top, 20)
+
+                    RabbitWelcomeArtwork()
+                        .frame(height: min(356, max(210, geometry.size.height * 0.49)))
+                        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                        .accessibilityHidden(true)
+                        .padding(.top, 32)
+
+                    Text("LÅS UPP MED\nEN GEST.")
+                        .font(.system(size: titleSize, weight: .black))
+                        .fontWidth(.condensed)
+                        .tracking(-1)
+                        .lineSpacing(-2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 30)
+
+                    Text("Du väljer ett mönster som öppnar Rabbitnotes på din iPhone.")
+                        .font(.body)
+                        .foregroundStyle(ink.opacity(0.72))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 12)
+                        .padding(.bottom, 20)
+                }
+                .frame(maxWidth: 480, alignment: .leading)
+                .padding(.horizontal, 20)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .foregroundStyle(ink)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button(action: continueToGesture) {
+                HStack(spacing: 12) {
+                    Text("Välj upplåsningsgest")
+                        .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Image(systemName: "arrow.right")
+                        .font(.headline)
+                }
+                .frame(maxWidth: .infinity, minHeight: 24)
+                .padding(.vertical, 4)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .tint(lime)
+            .foregroundStyle(ink)
+            .accessibilityHint("Fortsätt till att välja ditt upplåsningsmönster.")
+            .frame(maxWidth: 480)
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 14)
+            .frame(maxWidth: .infinity)
+            .background(paper)
+        }
+        .background(paper.ignoresSafeArea())
+    }
+}
+
+private struct RabbitWelcomeArtwork: View {
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                Color(red: 0.102, green: 0.094, blue: 0.125)
+                Canvas { context, size in
+                    var dots = Path()
+                    for x in stride(from: CGFloat(28), to: size.width - 20, by: 15) {
+                        for y in stride(from: CGFloat(28), to: size.height - 20, by: 15) {
+                            dots.addEllipse(in: CGRect(x: x, y: y, width: 1.2, height: 1.2))
+                        }
+                    }
+                    context.fill(dots, with: .color(.white.opacity(0.17)))
+                    var marks = Path()
+                    for x in [CGFloat(18), size.width - 18] {
+                        for y in [CGFloat(20), size.height - 20] {
+                            marks.move(to: CGPoint(x: x - 3, y: y))
+                            marks.addLine(to: CGPoint(x: x + 3, y: y))
+                            marks.move(to: CGPoint(x: x, y: y - 3))
+                            marks.addLine(to: CGPoint(x: x, y: y + 3))
+                        }
+                    }
+                    context.stroke(marks, with: .color(.white.opacity(0.45)), lineWidth: 0.8)
+                }
+                RabbitWelcomeRabbit()
+                    .frame(width: min(geometry.size.width, geometry.size.height) * 0.84,
+                           height: min(geometry.size.width, geometry.size.height) * 0.84)
+                    .rotationEffect(.degrees(-3))
+            }
+        }
+    }
+}
+
+/// Normalized vector facets keep the illustration sharp at every display size.
+private struct RabbitWelcomeRabbit: View {
+    var monochrome = false
+
+    private struct Facet {
+        let color: UInt32
+        let points: [CGPoint]
+    }
+
+    private static let facets: [Facet] = [
+        Facet(color: 0xCCFF43, points: [CGPoint(x: 19, y: 55), CGPoint(x: 36, y: 40), CGPoint(x: 54, y: 53), CGPoint(x: 41, y: 72)]),
+        Facet(color: 0xA5CE44, points: [CGPoint(x: 19, y: 55), CGPoint(x: 41, y: 72), CGPoint(x: 14, y: 76)]),
+        Facet(color: 0x729638, points: [CGPoint(x: 36, y: 40), CGPoint(x: 61, y: 35), CGPoint(x: 54, y: 53)]),
+        Facet(color: 0xDDFF81, points: [CGPoint(x: 61, y: 35), CGPoint(x: 79, y: 33), CGPoint(x: 73, y: 48), CGPoint(x: 54, y: 53)]),
+        Facet(color: 0xA7CA53, points: [CGPoint(x: 61, y: 35), CGPoint(x: 53, y: 4), CGPoint(x: 69, y: 29)]),
+        Facet(color: 0x749937, points: [CGPoint(x: 69, y: 29), CGPoint(x: 73, y: 0), CGPoint(x: 79, y: 33), CGPoint(x: 61, y: 35)]),
+        Facet(color: 0xBDEE52, points: [CGPoint(x: 79, y: 33), CGPoint(x: 92, y: 44), CGPoint(x: 73, y: 48)]),
+        Facet(color: 0xDBFF78, points: [CGPoint(x: 54, y: 53), CGPoint(x: 73, y: 48), CGPoint(x: 64, y: 64), CGPoint(x: 41, y: 72)]),
+        Facet(color: 0x92BB42, points: [CGPoint(x: 41, y: 72), CGPoint(x: 64, y: 64), CGPoint(x: 69, y: 75), CGPoint(x: 53, y: 69)]),
+        Facet(color: 0xB5E34C, points: [CGPoint(x: 41, y: 72), CGPoint(x: 28, y: 82), CGPoint(x: 8, y: 82), CGPoint(x: 14, y: 76)]),
+        Facet(color: 0x719034, points: [CGPoint(x: 19, y: 55), CGPoint(x: 10, y: 56), CGPoint(x: 14, y: 64)]),
+        Facet(color: 0xDAFF7B, points: [CGPoint(x: 73, y: 48), CGPoint(x: 84, y: 51), CGPoint(x: 92, y: 44)])
+    ]
+
+    var body: some View {
+        Canvas { context, size in
+            let scale = min(size.width, size.height) / 100
+            let origin = CGPoint(x: (size.width - 100 * scale) / 2,
+                                 y: (size.height - 82 * scale) / 2)
+            for facet in Self.facets {
+                var path = Path()
+                for (index, point) in facet.points.enumerated() {
+                    let mapped = CGPoint(x: origin.x + point.x * scale,
+                                         y: origin.y + point.y * scale)
+                    if index == 0 {
+                        path.move(to: mapped)
+                    } else {
+                        path.addLine(to: mapped)
+                    }
+                }
+                path.closeSubpath()
+                let color = monochrome
+                    ? Color(red: 0.102, green: 0.094, blue: 0.125)
+                    : Color(red: Double((facet.color >> 16) & 255) / 255,
+                            green: Double((facet.color >> 8) & 255) / 255,
+                            blue: Double(facet.color & 255) / 255)
+                context.fill(path, with: .color(color))
+            }
         }
     }
 }
