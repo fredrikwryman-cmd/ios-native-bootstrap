@@ -59,45 +59,116 @@ struct OnboardingView: View {
     // MARK: Steps 2 and 3
 
     private func gestureStep(duress: Bool) -> some View {
-        VStack(spacing: 18) {
-            Text(duress ? "Pinmönster 2" : "Pinmönster")
-                .font(.title2.bold())
-                .foregroundStyle(.primary)
-                .padding(.top, 18)
+        let accent = duress ? Color(red: 0.96, green: 0.25, blue: 0.55)
+                            : Color(red: 0.76, green: 0.99, blue: 0.16)
+        let ink = Color(red: 0.10, green: 0.09, blue: 0.13)
+        let paper = Color(red: 0.98, green: 0.97, blue: 0.99)
 
-            // ETAPP 17: här ÄR omdömet poängen. Den som spelar in ett mönster ska se att det togs
-            // emot, och se att ett för kort mönster inte gjorde det.
-            GesturePad(style: .visible,
-                       judge: { (drawn: UnlockGesture?) -> GesturePad.Verdict? in
-                           // ETAPP 18b: ett bekräftelsedrag som inte stämmer besvaras i rött, inte i
-                           // grönt. Grön bekräftelse på fel bana är det enda svar som faktiskt
-                           // vilseleder: den som ser grönt tror att mönstret är sparat.
-                           flow.refuses(drawn) ? GesturePad.Verdict.refused : GesturePad.Verdict.accepted
-                       }) { drawn in
-                record(drawn, duress: duress)
-            }
-                // ETAPP 18: ny identitet varje gång ytan ska vara tom, så steg 2 börjar på en pad utan
-                // kvarvarande punkter, utan omdöme och utan frysning.
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text("RABBITNOTES")
+                        .font(.system(.caption, design: .default, weight: .black))
+                        .fontWidth(.condensed)
+                        .tracking(1.5)
+                    Spacer()
+                    Text("\(step.rawValue + 1) AV 4")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(ink.opacity(0.55))
+                }
+                .padding(.top, 16)
+
+                Text(duress ? "SKYDD / 02" : "ÅTKOMST / 01")
+                    .font(.caption.weight(.bold))
+                    .tracking(2)
+                    .foregroundStyle(ink.opacity(0.55))
+                    .padding(.top, 32)
+
+                Text(duress ? "Burn Pin" : "Pinmönster")
+                    .font(.system(size: 42, weight: .black))
+                    .fontWidth(.condensed)
+                    .tracking(-1)
+                    .foregroundStyle(ink)
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
+                    .padding(.top, 8)
+                    .accessibilityAddTraits(.isHeader)
+
+                Text(duress
+                     ? "Ett separat mönster som raderar appens innehåll om du tvingas öppna den."
+                     : "Rita ett mönster för att låsa upp Rabbitnotes.")
+                    .font(.body)
+                    .foregroundStyle(ink.opacity(0.7))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
+
+                HStack(spacing: 8) {
+                    Image(systemName: flow.stage == .confirm ? "checkmark.circle.fill" : "circle.dotted")
+                        .foregroundStyle(accent)
+                    Text(flow.stage == .confirm ? "Rita samma mönster igen" : "Rita ditt mönster")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(ink)
+                }
+                .padding(.top, 30)
+                .accessibilityElement(children: .combine)
+
+                GesturePad(style: .visible,
+                           patternColor: accent,
+                           showsClaimRings: false,
+                           judge: { (drawn: UnlockGesture?) -> GesturePad.Verdict? in
+                               flow.refuses(drawn) ? .refused : .accepted
+                           }) { drawn in
+                    record(drawn, duress: duress)
+                }
                 .id(flow.padGeneration)
                 .aspectRatio(1, contentMode: .fit)
-                .background(Color.black.opacity(0.035))
+                .background(Color(red: 0.94, green: 0.93, blue: 0.96))
                 .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                .padding(.horizontal, 26)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                        .strokeBorder(ink.opacity(0.08), lineWidth: 1)
+                }
+                .padding(.top, 18)
+                .accessibilityLabel(duress ? "Rita Burn Pin" : "Rita Pinmönster")
 
-            HStack(spacing: 12) {
-                if duress {
-                    Button("Hoppa över") { skipDuress() }
-                        .buttonStyle(.bordered).tint(.gray).controlSize(.large)
+                if !hint.isEmpty {
+                    Text(hint)
+                        .font(.subheadline)
+                        .foregroundStyle(Color(red: 0.78, green: 0.12, blue: 0.30))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 14)
                 }
-                if flow.canRestart {
-                    Button("Börja om") { flow.restart(); hint = "" }
-                        .buttonStyle(.bordered).tint(.gray).controlSize(.large)
+
+                HStack(spacing: 8) {
+                    Image(systemName: duress ? "flame.fill" : "lock.shield.fill")
+                        .foregroundStyle(accent)
+                    Text(duress ? "Burn Pin är frivillig." : "Minst \(UnlockGesture.minimumCells) punkter.")
+                        .font(.footnote)
+                        .foregroundStyle(ink.opacity(0.65))
                 }
+                .padding(.top, 22)
+
+                HStack(spacing: 12) {
+                    if duress {
+                        Button("Hoppa över") { skipDuress() }
+                            .buttonStyle(.bordered)
+                    }
+                    if flow.canRestart {
+                        Button("Börja om") { flow.restart(); hint = "" }
+                            .buttonStyle(.bordered)
+                    }
+                }
+                .tint(ink)
+                .padding(.top, 22)
+                .padding(.bottom, 32)
             }
-            .frame(height: 50)
-            .padding(.bottom, 26)
+            .frame(maxWidth: 480, alignment: .leading)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 10)
+        .scrollIndicators(.hidden)
+        .foregroundStyle(ink)
+        .background(paper.ignoresSafeArea())
     }
 
     private func skipDuress() {
@@ -118,7 +189,7 @@ struct OnboardingView: View {
             hint = ""
             if duress {
                 guard gesture != unlockGesture else {
-                    hint = "Nödgesten måste skilja sig från upplåsningsgesten."
+                    hint = "Burn Pin måste skilja sig från ditt Pinmönster."
                     return
                 }
                 duressGesture = gesture

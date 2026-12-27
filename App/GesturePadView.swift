@@ -83,6 +83,8 @@ struct GesturePad: View {
 
     @Environment(\.colorScheme) private var colorScheme
     let style: Style
+    var patternColor: Color = .green
+    var showsClaimRings = true
     /// Lets the screen answer a gesture and have the pad play the answer. Returning `nil` means the pad
     /// should simply reset, which is what the lock screen wants: a refused gesture there is answered
     /// with silence, not with a red line that confirms a lock exists.
@@ -142,8 +144,8 @@ struct GesturePad: View {
 
     private var lineColor: Color {
         switch verdict {
-        case .drawing: return Color.green
-        case .accepted: return Color.green
+        case .drawing: return patternColor
+        case .accepted: return patternColor
         case .refused: return Color.red
         }
     }
@@ -155,7 +157,7 @@ struct GesturePad: View {
                 let claimedHere = claimed.contains(cell)
                 ZStack {
                     // The ring that spreads out from a point as it is claimed.
-                    if rings[cell] != nil {
+                    if showsClaimRings && rings[cell] != nil {
                         TimelineView(.animation) { timeline in
                             let age = timeline.date.timeIntervalSince(rings[cell] ?? timeline.date)
                             let t = min(max(age / GesturePadPhysics.ringDuration, 0), 1)
@@ -168,7 +170,7 @@ struct GesturePad: View {
                         }
                     }
                     Circle()
-                        .fill(claimedHere ? lineColor : (colorScheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.24)))
+                        .fill(claimedHere ? lineColor : (showsClaimRings ? (colorScheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.24)) : patternColor.opacity(0.42)))
                         .frame(width: GesturePadPhysics.dotSide, height: GesturePadPhysics.dotSide)
                         .scaleEffect(dotScale(cell))
                         .animation(.spring(response: 0.26, dampingFraction: 0.5), value: dotScale(cell))
