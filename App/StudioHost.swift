@@ -989,7 +989,7 @@ struct StudioRoot: View {
 
     private var tabs: some View {
         TabView(selection: $selectedTab) {
-            ChatsTabView(bridge: bridge, store: store).tabItem { Label("Chattar", systemImage: "bubble.left.and.bubble.right") }.tag(Tab.chats)
+            ChatsTabView(bridge: bridge, store: store, selectedTab: $selectedTab).tabItem { Label("Chattar", systemImage: "bubble.left.and.bubble.right") }.tag(Tab.chats)
             NotesTabView(inbox: dropInbox).tabItem { Label("Anteckningar", systemImage: "lock.doc") }.tag(Tab.notes)
             IdentitySheetView(identity: .shared, store: store, embedded: true).tabItem { Label("Identitet", systemImage: "person.badge.key") }.tag(Tab.identity)
             SettingsView(bridge: bridge).tabItem { Label("Inställningar", systemImage: "gearshape") }.tag(Tab.settings)
@@ -1125,29 +1125,40 @@ private struct StudioWebView: UIViewRepresentable {
 struct ChatsTabView: View {
     @ObservedObject var bridge: StudioBridge
     @ObservedObject var store: ContactStore
+    @Binding var selectedTab: StudioRoot.Tab
     @State private var activeChatContact: TrustedContact?
     @State private var showChat = false
+
+    private let ink = Color(red: 0.10, green: 0.09, blue: 0.13)
+    private let lime = Color(red: 0.76, green: 0.99, blue: 0.16)
+    private let paper = Color(red: 0.985, green: 0.98, blue: 0.995)
+
     var body: some View {
         NavigationStack {
             Group {
                 if store.contacts.isEmpty {
-                    VStack(spacing: 16) {
-                        Image(systemName: "lock.shield").font(.system(size: 44)).foregroundStyle(.secondary)
-                        Text("Inga sparade kontakter ännu").font(.headline)
-                        Text("Lägg till en kontakt via QR-kod eller inbjudningslänk för att starta en krypterad chatt.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 32)
-                        Button { bridge.showIdentitySheet = true } label: { Label("Lägg till kontakt", systemImage: "plus") }.buttonStyle(.borderedProminent).tint(.green)
-                        Button { let demoPeer = IdentityManager(ephemeral: true); IdentityManager.selfTestPeer = demoPeer; demoPeer.updateDisplayName("Testkontakt (E2EE)"); if let loop = RelayQueue.create(), case .success(let c) = store.importContact(from: demoPeer.inviteCode(inboxQueue: loop), loopback: true, selfTestPeer: demoPeer) { store.selectedContactID = c.id; bridge.pushIdentityState(); activeChatContact = c; showChat = true } } label: { Label("Skapa självtest-kontakt (E2EE)", systemImage: "person.crop.circle.badge.checkmark") }.buttonStyle(.bordered)
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    firstContact
                 } else {
                     List {
                         ForEach(store.contacts) { contact in
                             HStack(spacing: 12) {
-                                Button { store.selectedContactID = contact.id; bridge.pushIdentityState(); activeChatContact = contact; showChat = true } label: {
+                                Button {
+                                    store.selectedContactID = contact.id
+                                    bridge.pushIdentityState()
+                                    activeChatContact = contact
+                                    showChat = true
+                                } label: {
                                     HStack(spacing: 12) {
                                         AvatarView(avatar: .builtIn(BuiltInAvatars.index(forID: contact.id)), initial: contact.name, side: 40)
-                                        VStack(alignment: .leading, spacing: 3) { Text(contact.name).font(.headline).foregroundStyle(.primary); Text(contact.verified ? "Verifierad kontakt · E2EE" : "Overifierad · E2EE").font(.caption).foregroundStyle(contact.verified ? .green : .secondary) }
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(contact.name).font(.headline).foregroundStyle(.primary)
+                                            Text(contact.verified ? "Verifierad kontakt · E2EE" : "Overifierad · E2EE")
+                                                .font(.caption)
+                                                .foregroundStyle(contact.verified ? .green : .secondary)
+                                        }
                                         Spacer()
-                                    }.contentShape(Rectangle())
+                                    }
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 NavigationLink { ContactCardView(contactID: contact.id) } label: {
@@ -1155,18 +1166,241 @@ struct ChatsTabView: View {
                                 }
                                 .frame(width: 44, height: 44)
                                 .accessibilityLabel("Kontaktkort för \(contact.name)")
-                            }.padding(.vertical, 4)
-                        }.onDelete { offsets in let ids = offsets.map { store.contacts[$0].id }; if let cur = activeChatContact?.id, ids.contains(cur) { showChat = false; activeChatContact = nil }; ids.forEach { store.removeContact(id: $0) } }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .onDelete { offsets in
+                            let ids = offsets.map { store.contacts[$0].id }
+                            if let cur = activeChatContact?.id, ids.contains(cur) {
+                                showChat = false
+                                activeChatContact = nil
+                            }
+                            ids.forEach { store.removeContact(id: $0) }
+                        }
                     }
                 }
             }
-            .navigationTitle("Chattar").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(store.contacts.isEmpty ? "" : "Chattar")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(store.contacts.isEmpty ? .hidden : .visible, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { BurnButton() }
-                ToolbarItem(placement: .topBarTrailing) { Button { bridge.showIdentitySheet = true } label: { Label("Lägg till kontakt", systemImage: "plus") } }
+                if !store.contacts.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) { BurnButton() }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { bridge.showIdentitySheet = true } label: {
+                            Label("Lägg till kontakt", systemImage: "plus")
+                        }
+                    }
+                }
             }
-            .navigationDestination(isPresented: $showChat) { if let contact = activeChatContact { StudioChatScreen(bridge: bridge, contact: contact, onClose: { showChat = false }) } }
+            .navigationDestination(isPresented: $showChat) {
+                if let contact = activeChatContact {
+                    StudioChatScreen(bridge: bridge, contact: contact, onClose: { showChat = false })
+                }
+            }
         }
+    }
+
+    private var firstContact: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "hare")
+                            .font(.system(size: 22, weight: .medium))
+                            .accessibilityHidden(true)
+                        Text("RABBITNOTES")
+                            .font(.system(size: 16, weight: .black))
+                            .fontWidth(.condensed)
+                            .tracking(-0.5)
+                        Spacer()
+                        Button { bridge.showIdentitySheet = true } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 22, weight: .medium))
+                                .foregroundStyle(ink)
+                                .frame(width: 44, height: 44)
+                                .background(lime, in: Circle())
+                        }
+                        .accessibilityLabel("Lägg till kontakt")
+                        BurnButton()
+                            .frame(width: 44, height: 44)
+                    }
+                    .foregroundStyle(ink)
+
+                    Text("CHATTAR")
+                        .font(.system(size: 43, weight: .black))
+                        .fontWidth(.condensed)
+                        .tracking(-1.5)
+                        .foregroundStyle(ink)
+                        .padding(.top, 21)
+                        .accessibilityAddTraits(.isHeader)
+
+                    FirstContactEnvelope()
+                        .frame(maxWidth: .infinity)
+                        .frame(height: min(geometry.size.height * 0.37, 300))
+                        .background(Color(red: 0.91, green: 0.89, blue: 0.95),
+                                    in: RoundedRectangle(cornerRadius: 24))
+                        .padding(.top, 28)
+
+                    Text("DIN FÖRSTA CHATT")
+                        .font(.system(size: 33, weight: .black))
+                        .fontWidth(.condensed)
+                        .tracking(-1)
+                        .foregroundStyle(ink)
+                        .minimumScaleFactor(0.75)
+                        .lineLimit(1)
+                        .padding(.top, 38)
+                        .accessibilityAddTraits(.isHeader)
+
+                    Text("Lägg till en kontakt med QR-kod eller inbjudningslänk för att börja skriva.")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(red: 0.43, green: 0.42, blue: 0.46))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 10)
+
+                    Spacer(minLength: 30)
+
+                    Button { bridge.showIdentitySheet = true } label: {
+                        Label("Lägg till kontakt", systemImage: "plus")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(ink)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 52)
+                            .background(lime, in: Capsule())
+                    }
+
+                    Button(action: createSelfTestContact) {
+                        Label("Prova med en självtestkontakt", systemImage: "checkmark.shield")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Color(red: 0.43, green: 0.42, blue: 0.46))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 46)
+                    }
+                    .padding(.top, 7)
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, 8)
+                .padding(.bottom, 8)
+                .frame(minHeight: geometry.size.height, alignment: .top)
+            }
+            .scrollIndicators(.hidden)
+            .background(paper.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                HStack(spacing: 0) {
+                    firstContactTab("Chattar", icon: "bubble.left.and.bubble.right", tab: .chats)
+                    firstContactTab("Anteckningar", icon: "doc.text", tab: .notes)
+                    firstContactTab("Identitet", icon: "person.text.rectangle", tab: .identity)
+                    firstContactTab("Inställningar", icon: "slider.horizontal.3", tab: .settings)
+                }
+                .padding(4)
+                .background(.white, in: Capsule())
+                .overlay(Capsule().stroke(ink.opacity(0.13), lineWidth: 1))
+                .padding(.horizontal, 18)
+                .padding(.top, 7)
+                .padding(.bottom, 3)
+                .background(paper)
+            }
+            .toolbar(.hidden, for: .tabBar)
+            .preferredColorScheme(.light)
+        }
+    }
+
+    private func firstContactTab(_ title: String, icon: String, tab: StudioRoot.Tab) -> some View {
+        Button { selectedTab = tab } label: {
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.system(size: 18, weight: .medium))
+                Text(title).font(.system(size: 10, weight: selectedTab == tab ? .semibold : .regular))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(selectedTab == tab ? ink : ink.opacity(0.55))
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .background(selectedTab == tab ? lime.opacity(0.18) : .clear, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
+    }
+
+    private func createSelfTestContact() {
+        let demoPeer = IdentityManager(ephemeral: true)
+        IdentityManager.selfTestPeer = demoPeer
+        demoPeer.updateDisplayName("Testkontakt (E2EE)")
+        if let loop = RelayQueue.create(),
+           case .success(let contact) = store.importContact(
+                from: demoPeer.inviteCode(inboxQueue: loop),
+                loopback: true,
+                selfTestPeer: demoPeer
+           ) {
+            store.selectedContactID = contact.id
+            bridge.pushIdentityState()
+            activeChatContact = contact
+            showChat = true
+        }
+    }
+}
+
+private struct FirstContactEnvelope: View {
+    private let ink = Color(red: 0.10, green: 0.09, blue: 0.13)
+    private let lime = Color(red: 0.76, green: 0.99, blue: 0.16)
+
+    var body: some View {
+        GeometryReader { geometry in
+            let side = min(geometry.size.width * 0.55, geometry.size.height * 0.72)
+            ZStack {
+                ForEach(0..<4) { corner in
+                    Image(systemName: "plus")
+                        .font(.system(size: 8, weight: .ultraLight))
+                        .foregroundStyle(ink.opacity(0.25))
+                        .position(
+                            x: corner.isMultiple(of: 2) ? 18 : geometry.size.width - 18,
+                            y: corner < 2 ? 18 : geometry.size.height - 18
+                        )
+                }
+
+                ZStack {
+                    Rectangle().fill(.white)
+                    Path { path in
+                        path.move(to: .zero)
+                        path.addLine(to: CGPoint(x: side / 2, y: side * 0.48))
+                        path.addLine(to: CGPoint(x: side, y: 0))
+                        path.move(to: .zero)
+                        path.addLine(to: CGPoint(x: side * 0.38, y: side * 0.55))
+                        path.move(to: CGPoint(x: side, y: 0))
+                        path.addLine(to: CGPoint(x: side * 0.62, y: side * 0.55))
+                        path.move(to: CGPoint(x: 0, y: side * 0.68))
+                        path.addLine(to: CGPoint(x: side * 0.38, y: side * 0.34))
+                        path.move(to: CGPoint(x: side, y: side * 0.68))
+                        path.addLine(to: CGPoint(x: side * 0.62, y: side * 0.34))
+                    }
+                    .stroke(ink, lineWidth: 1.3)
+
+                    Circle()
+                        .fill(ink)
+                        .frame(width: side * 0.29, height: side * 0.29)
+                        .overlay {
+                            Image(systemName: "hare.fill")
+                                .font(.system(size: side * 0.15, weight: .black))
+                                .foregroundStyle(lime)
+                        }
+                        .offset(y: side * 0.02)
+
+                    Text("E2EE")
+                        .font(.system(size: 11, weight: .black))
+                        .fontWidth(.condensed)
+                        .foregroundStyle(ink)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(lime, in: RoundedRectangle(cornerRadius: 4))
+                        .rotationEffect(.degrees(11))
+                        .offset(x: side * 0.48, y: side * 0.30)
+                }
+                .frame(width: side, height: side * 0.68)
+                .rotationEffect(.degrees(-8))
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -1262,3 +1496,4 @@ struct StudioChatScreen: View {
             }
     }
 }
+
