@@ -30,9 +30,6 @@ final class BurnController: ObservableObject {
 
     func beginHold() {
         guard !isHolding else { return }
-        #if canImport(UIKit)
-        BurnTransitionCoordinator.shared.prepareSnapshot()
-        #endif
         isHolding = true
         elapsed = 0
         firedPulses = 0
@@ -71,14 +68,8 @@ final class BurnController: ObservableObject {
         self.started = nil
         switch BurnCountdown.outcome(forPressOf: total) {
         case .stealthLock:
-            #if canImport(UIKit)
-            BurnTransitionCoordinator.shared.discardPreparedSnapshot()
-            #endif
             StealthLock.shared.lock()
         case .cancelled:
-            #if canImport(UIKit)
-            BurnTransitionCoordinator.shared.discardPreparedSnapshot()
-            #endif
             elapsed = 0
         case .totalBurn:
             detonate()
@@ -98,15 +89,25 @@ final class BurnController: ObservableObject {
     private func detonate() {
         detonated = true
         performBurn()
-        let fade = Timer(timeInterval: BurnCountdown.shockwaveDuration, repeats: false) { [weak self] _ in
-            self?.detonated = false
+        // Keep the dark end screen through the ring expansion, then hold a snapshot
+        // of that screen under the flames until they fully cover it.
+        let reveal = Timer(timeInterval: BurnCountdown.shockwaveDuration, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            #if canImport(UIKit)
+            BurnTransitionCoordinator.shared.prepareSnapshot()
+            let started = BurnTransitionCoordinator.shared.start { [weak self] in
+                self?.detonated = false
+            }
+            if !started { self.detonated = false }
+            #else
+            self.detonated = false
+            #endif
         }
-        RunLoop.main.add(fade, forMode: .common)
+        RunLoop.main.add(reveal, forMode: .common)
     }
 
     private func performBurn() {
         #if canImport(UIKit)
-        BurnTransitionCoordinator.shared.start()
         UINotificationFeedbackGenerator().notificationOccurred(.error)
         #endif
         StealthLock.shared.burn()
@@ -146,6 +147,7 @@ final class BurnTransitionCoordinator: NSObject {
     private var startTime: CFTimeInterval = 0
     private var shownFrame = -1
     private var resignObserver: NSObjectProtocol?
+    private var onFullyCovered: (() -> Void)?
 
     func prepareSnapshot() {
         guard overlayWindow == nil else { return }
@@ -164,8 +166,9 @@ final class BurnTransitionCoordinator: NSObject {
 
     func discardPreparedSnapshot() { preparedSnapshot = nil }
 
-    func start() {
-        guard overlayWindow == nil else { return }
+    @discardableResult
+    func start(onFullyCovered: (() -> Void)? = nil) -> Bool {
+        guard overlayWindow == nil else { return false }
         guard let image = preparedSnapshot,
               let scene = UIApplication.shared.connectedScenes
                 .compactMap({ $0 as? UIWindowScene })
@@ -174,7 +177,7 @@ final class BurnTransitionCoordinator: NSObject {
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               CGImageSourceGetCount(source) == 96 else {
             preparedSnapshot = nil
-            return
+            return false
         }
 
         let window = UIWindow(windowScene: scene)
@@ -200,6 +203,7 @@ final class BurnTransitionCoordinator: NSObject {
         frames = source
         oldScreenView = oldView
         flameView = fireView
+        self.onFullyCovered = onFullyCovered
         previousKeyWindow = scene.windows.first(where: { $0.isKeyWindow })
         overlayWindow = window
         showFrame(0)
@@ -212,6 +216,7 @@ final class BurnTransitionCoordinator: NSObject {
         let link = CADisplayLink(target: self, selector: #selector(advanceFrame))
         link.add(to: .main, forMode: .common)
         displayLink = link
+        return true
     }
 
     @objc private func advanceFrame() {
@@ -227,6 +232,9 @@ final class BurnTransitionCoordinator: NSObject {
             oldScreenView?.removeFromSuperview()
             oldScreenView = nil
             preparedSnapshot = nil
+            let completion = onFullyCovered
+            onFullyCovered = nil
+            completion?()
         }
     }
 
@@ -243,6 +251,9 @@ final class BurnTransitionCoordinator: NSObject {
         flameView = nil
         frames = nil
         preparedSnapshot = nil
+        let completion = onFullyCovered
+        onFullyCovered = nil
+        completion?()
     }
 }
 #endif
@@ -299,7 +310,7 @@ struct BurnCountdownOverlay: View {
     var body: some View {
         if controller.showsRing {
             ZStack {
-                Color.black.opacity(0.86).ignoresSafeArea()
+                Color.black.opacity(controller.detonated ? 1 : 0.86).ignoresSafeArea()
 
                 ZStack {
                     Circle()
