@@ -31,10 +31,10 @@ printf '%s\n' "$ASC_KEY_P8" > "$keyfile"
 chmod 600 "$keyfile"
 openssl pkey -in "$keyfile" -noout
 unset ASC_KEY_P8
-# Inventory signing certificates; clean expired and explicitly scoped API-created development duplicates.
-# Active distribution certificates and certificates without the API marker are never revoked.
+# Clear stale CI development certificates so Xcode can create one with a private key on this runner.
+# Distribution and user-created certificates are preserved.
 python3 - "$keyfile" "$ASC_KEY_ID" "$ASC_ISSUER_ID" <<'PY'
-import base64, datetime, json, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, json, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 key_path, key_id, issuer_id = sys.argv[1:]
 def b64(data):
@@ -77,12 +77,11 @@ def request(url, method='GET'):
     except urllib.error.HTTPError as error:
         print('Certificate preflight failed: HTTP', error.code, file=sys.stderr)
         raise
-# Inventory every certificate. Revoke expired entries and strictly scoped
-# active API-created development duplicates; never revoke active distribution.
-cutoff = datetime.datetime.now(datetime.timezone.utc)
+# Ephemeral CI runners never retain the private key for an API-created development
+# certificate from a previous run. Revoke only those runner-created certificates
+# before Xcode requests a fresh signing identity and provisioning profile.
 url = base+'/v1/certificates?limit=200'
-expired = []
-candidates = {'DEVELOPMENT': [], 'IOS_DEVELOPMENT': []}
+runner_certificates = []
 seen = set()
 while url:
     page = request(url)
@@ -94,48 +93,18 @@ while url:
         attrs = cert.get('attributes', {})
         cert_type = attrs.get('certificateType', '')
         name = attrs.get('displayName') or attrs.get('name') or ''
-        expiry = attrs.get('expirationDate')
-        # Never print certificateContent, private keys, JWT or Authorization.
-        print('Certificate: ID=%s type=%s name=%s expirationDate=%s' %
-              (cert_id, cert_type, name, expiry), flush=True)
-        if not expiry:
-            continue
-        try:
-            date = datetime.datetime.fromisoformat(expiry.replace('Z','+00:00'))
-            if date.tzinfo is None:
-                continue
-        except (ValueError, AttributeError):
-            continue
-        if date <= cutoff:
-            expired.append(cert_id)
-        elif cert_type in candidates and 'Created via API' in name:
-            candidates[cert_type].append((date, cert_id))
+        if cert_type in ('DEVELOPMENT', 'IOS_DEVELOPMENT') and 'Created via API' in name:
+            runner_certificates.append(cert_id)
     next_url = page.get('links', {}).get('next')
     if next_url and not next_url.startswith(base+'/v1/certificates?'):
         raise RuntimeError('Unexpected certificate pagination URL')
     url = next_url
 
-# Apple does not provide creation time in this response. For certificates of
-# the same type, later expiration is used as the age proxy. If the newest
-# expiration is tied, do not delete any active entries in that group.
-duplicates = []
-for cert_type, entries in candidates.items():
-    if len(entries) < 2:
-        continue
-    newest_expiry = max(date for date, _ in entries)
-    if sum(date == newest_expiry for date, _ in entries) != 1:
-        print('Skipping ambiguous newest certificate for type:', cert_type)
-        continue
-    keep_id = next(cert_id for date, cert_id in entries if date == newest_expiry)
-    print('Keeping newest API-created %s certificate: %s' % (cert_type, keep_id))
-    duplicates.extend(cert_id for date, cert_id in entries if cert_id != keep_id)
-
-print('Expired certificates eligible for removal:', len(expired))
-print('Active API-created development duplicates eligible for removal:', len(duplicates))
-for cert_id in expired + duplicates:
+print('Stale CI development certificates:', len(runner_certificates))
+for cert_id in runner_certificates:
     request(base+'/v1/certificates/'+urllib.parse.quote(cert_id, safe=''), 'DELETE')
-    print('Revoked certificate:', cert_id)
-print('Active distribution and non-API-created certificates preserved.')
+    print('Revoked stale CI development certificate:', cert_id)
+print('Distribution and user-created certificates preserved.')
 
 PY
 auth=(-allowProvisioningUpdates -authenticationKeyPath "$keyfile" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
@@ -173,3 +142,4 @@ echo 'altool completed without detected errors.'
 # via API:t, for det bygge som just gick upp och for varje annat bygge som annu inte har ett svar.
 # Vad svaret ar bestams av EXPORT_COMPLIANCE_EXEMPT, pa ett stalle, i workflow-filen.
 python3 scripts/clear-export-compliance.py "$keyfile" "$ASC_KEY_ID" "$ASC_ISSUER_ID" "$BUNDLE_ID" "$CURRENT_PROJECT_VERSION"
+
