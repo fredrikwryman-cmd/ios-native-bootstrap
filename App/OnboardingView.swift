@@ -21,7 +21,7 @@ struct OnboardingView: View {
         ZStack {
             Color(uiColor: .systemBackground).ignoresSafeArea()
             VStack(spacing: 0) {
-                if step != .intro { progressBar }
+                if step == .profile { progressBar }
                 Group {
                     switch step {
                     case .intro: intro
@@ -59,48 +59,56 @@ struct OnboardingView: View {
     // MARK: Steps 2 and 3
 
     private func gestureStep(duress: Bool) -> some View {
-        let accent = duress ? Color(red: 0.96, green: 0.25, blue: 0.55)
-                            : Color(red: 0.76, green: 0.99, blue: 0.16)
+        let accent = duress ? Color(red: 0.94, green: 0.22, blue: 0.52)
+                            : Color(red: 0.19, green: 0.39, blue: 0.94)
         let ink = Color(red: 0.10, green: 0.09, blue: 0.13)
         let paper = Color(red: 0.98, green: 0.97, blue: 0.99)
+        let lime = Color(red: 0.76, green: 0.99, blue: 0.16)
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
+                    RabbitWelcomeRabbit(monochrome: true)
+                        .frame(width: 26, height: 26)
+                        .accessibilityHidden(true)
                     Text("RABBITNOTES")
                         .font(.system(.caption, design: .default, weight: .black))
                         .fontWidth(.condensed)
                         .tracking(1.5)
                     Spacer()
-                    Text("\(step.rawValue + 1) AV 4")
+                    Text("\(step.rawValue + 1) av 4")
                         .font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(ink.opacity(0.55))
+                        .foregroundStyle(ink)
                 }
                 .padding(.top, 16)
 
-                Text(duress ? "SKYDD / 02" : "ÅTKOMST / 01")
-                    .font(.caption.weight(.bold))
-                    .tracking(2)
-                    .foregroundStyle(ink.opacity(0.55))
-                    .padding(.top, 32)
+                HStack(spacing: 6) {
+                    ForEach(0..<4) { index in
+                        Capsule()
+                            .fill(index < step.rawValue ? ink : (index == step.rawValue ? lime : ink.opacity(0.12)))
+                            .frame(height: 4)
+                    }
+                }
+                .padding(.top, 20)
+                .accessibilityLabel("Steg \(step.rawValue + 1) av 4")
 
-                Text(duress ? "Burn Pin" : "Pinmönster")
-                    .font(.system(size: 42, weight: .black))
-                    .fontWidth(.condensed)
-                    .tracking(-1)
-                    .foregroundStyle(ink)
-                    .minimumScaleFactor(0.7)
-                    .lineLimit(1)
-                    .padding(.top, 8)
-                    .accessibilityAddTraits(.isHeader)
-
-                Text(duress
-                     ? "Ett separat mönster som raderar appens innehåll om du tvingas öppna den."
-                     : "Rita ett mönster för att låsa upp Rabbitnotes.")
-                    .font(.body)
-                    .foregroundStyle(ink.opacity(0.7))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    if duress {
+                        Image(systemName: "flame.fill")
+                            .font(.system(size: 34, weight: .bold))
+                            .foregroundStyle(accent)
+                            .accessibilityHidden(true)
+                    }
+                    Text(duress ? "Burn Pin" : "Pinmönster")
+                        .font(.system(size: 42, weight: .black))
+                        .fontWidth(.condensed)
+                        .tracking(-1)
+                        .foregroundStyle(ink)
+                        .minimumScaleFactor(0.7)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                .padding(.top, 48)
 
                 HStack(spacing: 8) {
                     Image(systemName: flow.stage == .confirm ? "checkmark.circle.fill" : "circle.dotted")
@@ -109,12 +117,13 @@ struct OnboardingView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(ink)
                 }
-                .padding(.top, 30)
+                .padding(.top, 26)
                 .accessibilityElement(children: .combine)
 
                 GesturePad(style: .visible,
                            patternColor: accent,
                            showsClaimRings: false,
+                           patternDotScale: 1.5,
                            judge: { (drawn: UnlockGesture?) -> GesturePad.Verdict? in
                                flow.refuses(drawn) ? .refused : .accepted
                            }) { drawn in
@@ -131,35 +140,31 @@ struct OnboardingView: View {
                 .padding(.top, 18)
                 .accessibilityLabel(duress ? "Rita Burn Pin" : "Rita Pinmönster")
 
-                if !hint.isEmpty {
-                    Text(hint)
-                        .font(.subheadline)
-                        .foregroundStyle(Color(red: 0.78, green: 0.12, blue: 0.30))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 14)
-                }
-
-                HStack(spacing: 8) {
-                    Image(systemName: duress ? "flame.fill" : "lock.shield.fill")
-                        .foregroundStyle(accent)
-                    Text(duress ? "Burn Pin är frivillig." : "Minst \(UnlockGesture.minimumCells) punkter.")
-                        .font(.footnote)
-                        .foregroundStyle(ink.opacity(0.65))
-                }
-                .padding(.top, 22)
+                Text(hint)
+                    .font(.subheadline)
+                    .foregroundStyle(Color(red: 0.78, green: 0.12, blue: 0.30))
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .padding(.top, 8)
+                    .accessibilityHidden(hint.isEmpty)
 
                 HStack(spacing: 12) {
                     if duress {
                         Button("Hoppa över") { skipDuress() }
-                            .buttonStyle(.bordered)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .background(Color(red: 1, green: 0.88, blue: 0.93), in: Capsule())
+                            .foregroundStyle(Color(red: 0.62, green: 0.13, blue: 0.33))
                     }
-                    if flow.canRestart {
-                        Button("Börja om") { flow.restart(); hint = "" }
-                            .buttonStyle(.bordered)
+                    Button { flow.restart(); hint = "" } label: {
+                        Label("Börja om", systemImage: "arrow.counterclockwise")
+                            .frame(maxWidth: .infinity, minHeight: 52)
                     }
+                    .background(Color(red: 0.86, green: 0.91, blue: 1), in: Capsule())
+                    .foregroundStyle(Color(red: 0.10, green: 0.31, blue: 0.68))
+                    .opacity(flow.canRestart ? 1 : 0)
+                    .disabled(!flow.canRestart)
                 }
-                .tint(ink)
-                .padding(.top, 22)
+                .buttonStyle(.plain)
+                .padding(.top, 10)
                 .padding(.bottom, 32)
             }
             .frame(maxWidth: 480, alignment: .leading)

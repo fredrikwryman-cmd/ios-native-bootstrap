@@ -85,6 +85,7 @@ struct GesturePad: View {
     let style: Style
     var patternColor: Color = .green
     var showsClaimRings = true
+    var patternDotScale: CGFloat = 1
     /// Lets the screen answer a gesture and have the pad play the answer. Returning `nil` means the pad
     /// should simply reset, which is what the lock screen wants: a refused gesture there is answered
     /// with silence, not with a red line that confirms a lock exists.
@@ -171,7 +172,8 @@ struct GesturePad: View {
                     }
                     Circle()
                         .fill(claimedHere ? lineColor : (showsClaimRings ? (colorScheme == .dark ? Color.white.opacity(0.22) : Color.black.opacity(0.24)) : patternColor.opacity(0.42)))
-                        .frame(width: GesturePadPhysics.dotSide, height: GesturePadPhysics.dotSide)
+                        .frame(width: GesturePadPhysics.dotSide * patternDotScale,
+                               height: GesturePadPhysics.dotSide * patternDotScale)
                         .scaleEffect(dotScale(cell))
                         .animation(.spring(response: 0.26, dampingFraction: 0.5), value: dotScale(cell))
                 }
@@ -237,7 +239,8 @@ struct GesturePad: View {
         let padded = CGPoint(x: location.x - pad.minX, y: location.y - pad.minY)
         guard let cell = GesturePadPhysics.snapTarget(for: padded,
                                                       in: CGSize(width: pad.width, height: pad.height),
-                                                      used: claimed) else { return }
+                                                      used: claimed,
+                                                      radius: GesturePadPhysics.snapRadius * patternDotScale) else { return }
         claimed.append(cell)
         rings[cell] = Date()
         #if canImport(UIKit)

@@ -67,13 +67,14 @@ enum GesturePadPhysics {
     /// Which unused point the finger has reached, if any. The nearest one wins, so two points inside the
     /// radius at once cannot both claim the same moment.
     static func snapTarget(for finger: CGPoint, in size: CGSize, used: [Int],
+                           radius: CGFloat = snapRadius,
                            grid: Int = UnlockGesture.grid) -> Int? {
         let cells = max(grid, 1) * max(grid, 1)
         var best: (cell: Int, distance: CGFloat)?
         for cell in 0..<cells where !used.contains(cell) {
             let at = position(forCell: cell, in: size, grid: grid)
             let distance = hypot(finger.x - at.x, finger.y - at.y)
-            guard distance <= snapRadius else { continue }
+            guard distance <= radius else { continue }
             if best == nil || distance < best!.distance { best = (cell, distance) }
         }
         return best?.cell
