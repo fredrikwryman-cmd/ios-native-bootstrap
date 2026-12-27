@@ -1203,89 +1203,81 @@ struct ChatsTabView: View {
 
     private var firstContact: some View {
         GeometryReader { geometry in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 7) {
-                        Image(systemName: "hare")
-                            .font(.system(size: 22, weight: .medium))
-                            .accessibilityHidden(true)
-                        Text("RABBITNOTES")
-                            .font(.system(size: 16, weight: .black))
-                            .fontWidth(.condensed)
-                            .tracking(-0.5)
-                        Spacer()
-                        Button { bridge.showIdentitySheet = true } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 22, weight: .medium))
-                                .foregroundStyle(ink)
-                                .frame(width: 44, height: 44)
-                                .background(lime, in: Circle())
-                        }
-                        .accessibilityLabel("Lägg till kontakt")
-                        BurnButton()
-                            .frame(width: 44, height: 44)
-                    }
-                    .foregroundStyle(ink)
-
-                    Text("CHATTAR")
-                        .font(.system(size: 43, weight: .black))
+            let compact = geometry.size.height < 650
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 7) {
+                    Image(systemName: "hare")
+                        .font(.system(size: 22, weight: .medium))
+                        .accessibilityHidden(true)
+                    Text("RABBITNOTES")
+                        .font(.system(size: 16, weight: .black))
                         .fontWidth(.condensed)
-                        .tracking(-1.5)
-                        .foregroundStyle(ink)
-                        .padding(.top, 21)
-                        .accessibilityAddTraits(.isHeader)
-
-                    FirstContactEnvelope()
-                        .frame(maxWidth: .infinity)
-                        .frame(height: min(geometry.size.height * 0.37, 300))
-                        .background(Color(red: 0.91, green: 0.89, blue: 0.95),
-                                    in: RoundedRectangle(cornerRadius: 24))
-                        .padding(.top, 28)
-
-                    Text("DIN FÖRSTA CHATT")
-                        .font(.system(size: 33, weight: .black))
-                        .fontWidth(.condensed)
-                        .tracking(-1)
-                        .foregroundStyle(ink)
-                        .minimumScaleFactor(0.75)
-                        .lineLimit(1)
-                        .padding(.top, 38)
-                        .accessibilityAddTraits(.isHeader)
-
-                    Text("Lägg till en kontakt med QR-kod eller inbjudningslänk för att börja skriva.")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Color(red: 0.43, green: 0.42, blue: 0.46))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 10)
-
-                    Spacer(minLength: 30)
-
+                        .tracking(-0.5)
+                    Spacer()
                     Button { bridge.showIdentitySheet = true } label: {
-                        Label("Lägg till kontakt", systemImage: "plus")
-                            .font(.system(size: 17, weight: .semibold))
+                        Image(systemName: "plus")
+                            .font(.system(size: 22, weight: .medium))
                             .foregroundStyle(ink)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 52)
-                            .background(lime, in: Capsule())
+                            .frame(width: 44, height: 44)
+                            .background(lime, in: Circle())
                     }
-
-                    Button(action: createSelfTestContact) {
-                        Label("Prova med en självtestkontakt", systemImage: "checkmark.shield")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(Color(red: 0.43, green: 0.42, blue: 0.46))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 46)
-                    }
-                    .padding(.top, 7)
+                    .accessibilityLabel("Lägg till kontakt")
+                    BurnButton()
+                        .frame(width: 44, height: 44)
                 }
-                .padding(.horizontal, 22)
-                .padding(.top, 8)
-                .padding(.bottom, 8)
-                .frame(minHeight: geometry.size.height, alignment: .top)
-            }
-            .scrollIndicators(.hidden)
-            .background(paper.ignoresSafeArea())
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+                .foregroundStyle(ink)
+
+                Text("CHATTAR")
+                    .font(.system(size: compact ? 39 : 43, weight: .black))
+                    .fontWidth(.condensed)
+                    .tracking(-1.5)
+                    .foregroundStyle(ink)
+                    .padding(.top, compact ? 10 : 17)
+                    .accessibilityAddTraits(.isHeader)
+
+                FirstContactEnvelope()
+                    .frame(maxWidth: .infinity)
+                    .frame(height: min(260, geometry.size.height * (compact ? 0.27 : 0.31)))
+                    .background(Color(red: 0.91, green: 0.89, blue: 0.95),
+                                in: RoundedRectangle(cornerRadius: 24))
+                    .padding(.top, compact ? 12 : 20)
+
+                Text("DIN FÖRSTA CHATT")
+                    .font(.system(size: compact ? 30 : 33, weight: .black))
+                    .fontWidth(.condensed)
+                    .tracking(-1)
+                    .foregroundStyle(ink)
+                    .minimumScaleFactor(0.75)
+                    .lineLimit(1)
+                    .padding(.top, compact ? 14 : 22)
+                    .accessibilityAddTraits(.isHeader)
+
+                Text("Lägg till en kontakt med QR-kod eller inbjudningslänk för att börja skriva.")
+                    .font(.system(size: compact ? 15 : 16))
+                    .foregroundStyle(Color(red: 0.43, green: 0.42, blue: 0.46))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, compact ? 4 : 7)
+
+                Spacer(minLength: compact ? 4 : 12)
+
+                Button { bridge.showIdentitySheet = true } label: {
+                    Label("Lägg till kontakt", systemImage: "plus")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(ink)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: compact ? 48 : 52)
+                        .background(lime, in: Capsule())
+                }
+
+                Button(action: createSelfTestContact) {
+                    Label("Prova med en självtestkontakt", systemImage: "checkmark.shield")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Color(red: 0.43, green: 0.42, blue: 0.46))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: compact ? 36 : 42)
+                }
+                .padding(.top, compact ? 3 : 5)
+
                 HStack(spacing: 0) {
                     firstContactTab("Chattar", icon: "bubble.left.and.bubble.right", tab: .chats)
                     firstContactTab("Anteckningar", icon: "doc.text", tab: .notes)
@@ -1295,11 +1287,13 @@ struct ChatsTabView: View {
                 .padding(4)
                 .background(.white, in: Capsule())
                 .overlay(Capsule().stroke(ink.opacity(0.13), lineWidth: 1))
-                .padding(.horizontal, 18)
-                .padding(.top, 7)
-                .padding(.bottom, 3)
-                .background(paper)
+                .padding(.top, compact ? 5 : 8)
             }
+            .padding(.horizontal, 22)
+            .padding(.top, compact ? 2 : 8)
+            .padding(.bottom, 4)
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+            .background(paper.ignoresSafeArea())
             .toolbar(.hidden, for: .tabBar)
             .preferredColorScheme(.light)
         }
@@ -1496,4 +1490,5 @@ struct StudioChatScreen: View {
             }
     }
 }
+
 
