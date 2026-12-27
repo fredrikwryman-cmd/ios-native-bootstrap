@@ -14,7 +14,7 @@ concurrency:
 jobs:
   distribute:
     if: inputs.budget_checked == 'APPROVED' && github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: macos-26-intel
     # Hojd fran 25: efter uppladdningen vantar jobbet pa att Apple ska bearbeta bygget innan
     # exportfragan gar att besvara, och den vantan far inte kunna falla jobbet efter att bygget
     # redan gatt upp.
