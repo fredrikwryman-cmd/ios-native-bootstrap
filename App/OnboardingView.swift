@@ -252,12 +252,6 @@ struct OnboardingView: View {
                         .accessibilityAddTraits(.isHeader)
                         .padding(.top, 48)
 
-                    Text("Allt här är frivilligt och ligger bara på enheten.")
-                        .font(.body)
-                        .foregroundStyle(ink.opacity(0.7))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 10)
-
                     AvatarCarousel(profiles: profiles)
                         .padding(.vertical, 24)
                         .frame(maxWidth: .infinity)
@@ -290,10 +284,6 @@ struct OnboardingView: View {
                         ))
                         .font(.body.weight(.semibold))
                         .tint(lime)
-                        Text("Onlinestatus är avstängd som standard. Påslagen visar den för dina kontakter när du är aktiv.")
-                            .font(.footnote)
-                            .foregroundStyle(ink.opacity(0.65))
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
