@@ -6,15 +6,9 @@ struct SettingsDetailsView: View {
     @ObservedObject var bridge: StudioBridge
     @ObservedObject var lock: StealthLock = .shared
     @ObservedObject var profiles: ProfileStore = .shared
-    @ObservedObject var tor: TorTransportManager = .shared
-    @ObservedObject var identity: IdentityManager = .shared
-    @ObservedObject var cover: CoverTrafficController = .shared
-
-    @State private var alias = ""
+    @Environment(\.dismiss) private var dismiss
     @State private var changing: GestureKind?
-    @State private var rotateWarning = false
     @State private var banner: String?
-    @State private var bannerGeneration = 0
 
     enum GestureKind: Int, Identifiable {
         case unlock, duress
@@ -22,189 +16,267 @@ struct SettingsDetailsView: View {
         var title: String { self == .unlock ? "Ny upplåsningsgest" : "Ny nödgest" }
     }
 
+    private let ink = Color(red: 0.10, green: 0.09, blue: 0.13)
+    private let canvas = Color(red: 0.98, green: 0.97, blue: 0.99)
+    private let lime = Color(red: 0.74, green: 0.99, blue: 0.09)
+
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Profil") {
-                    ProfileEditor(profiles: profiles, alias: $alias, showsAlias: false, showsPortrait: false, showsAvatarActions: false)
-                        .padding(.vertical, 6)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                header
+                Text("INSTÄLLNINGAR")
+                    .font(.system(size: 39, weight: .black, design: .rounded))
+                    .minimumScaleFactor(0.75)
+                    .lineLimit(1)
+                    .foregroundStyle(ink)
+
+                VStack(spacing: 13) {
+                    AvatarCarousel(profiles: profiles)
+                    Divider()
+                    Toggle("Visa onlinestatus", isOn: Binding(
+                        get: { profiles.profile.showsOnlineStatus },
+                        set: { profiles.setShowsOnlineStatus($0) }
+                    ))
+                    .tint(lime)
+                    .font(.system(size: 16, weight: .medium))
+                }
+                .padding(16)
+                .background(.white, in: RoundedRectangle(cornerRadius: 20))
+                .overlay(RoundedRectangle(cornerRadius: 20).stroke(ink.opacity(0.12)))
+
+                Text("Dina kontakter kan se när du är aktiv.")
+                    .font(.system(size: 14)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.top, -10)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionHeading("LÅS OCH NÖDGEST")
+                    VStack(spacing: 0) {
+                        settingAction("Byt upplåsningsgest", icon: "hand.draw") { changing = .unlock }
+                        Divider()
+                        settingAction("Byt nödgest", icon: "exclamationmark.triangle") { changing = .duress }
+                        Divider()
+                        settingAction("Lås appen nu", icon: "lock") { lock.lock() }
+                    }
+                    .padding(.horizontal, 16)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 19))
+                    .overlay(RoundedRectangle(cornerRadius: 19).stroke(ink.opacity(0.12)))
+
+                    Text("Nödgesten öppnar appen och raderar innehållet utan att visa det på skärmen.")
+                        .font(.system(size: 14)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.top, 5)
                 }
 
-                // ETAPP 17: mönsterlåset gick från 4x4 till 3x3. En gest som ritades på det gamla
-                // rutnätet går inte att rita om på det nya, så appen säger det rakt ut i stället för att
-                // stå låst bakom ett lås utan nyckel.
                 if lock.needsGestureReenrollment {
-                    Section {
-                        Label("Rutnätet är nytt: 3x3 i stället för 4x4. Din gamla gest går inte att rita om. Rita en ny nu, så är appen skyddad igen.",
-                              systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                        Button { changing = .unlock } label: { Label("Rita ny upplåsningsgest", systemImage: "hand.draw") }
-                    } header: {
-                        Text("Mönsterlåset måste ritas om")
+                    Button("Rita ny upplåsningsgest för 3×3-rutnätet") { changing = .unlock }
+                        .font(.subheadline)
+                        .foregroundStyle(.orange)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionHeading("SJÄLVFÖRSTÖRANDE MEDDELANDEN")
+                    defaultBurnRow
+                }
+
+                if let banner {
+                    Text(banner).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 20)
+            .padding(.bottom, 24)
+        }
+        .background(canvas.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .sheet(item: $changing) { kind in
+            GestureChangeView(kind: kind) { banner = "\(kind.title) sparad." }
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            Button { dismiss() } label: {
+                Label("RABBITNOTES", systemImage: "hare")
+                    .font(.system(size: 19, weight: .black, design: .rounded))
+                    .foregroundStyle(ink)
+            }
+            Spacer()
+            BurnButton()
+        }
+        .padding(.bottom, 16)
+    }
+
+    private var defaultBurnRow: some View {
+        Menu {
+            ForEach(BurnAfterReading.allCases) { option in
+                Button(option.title) { profiles.setDefaultBurn(option) }
+            }
+        } label: {
+            HStack {
+                Label("Standardtid", systemImage: "clock")
+                    .fontWeight(.medium)
+                Spacer()
+                Text(profiles.profile.defaultBurn.title).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }
+            .foregroundStyle(ink)
+            .font(.system(size: 15))
+            .padding(17)
+            .background(.white, in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(ink.opacity(0.12)))
+        }
+    }
+
+    private func sectionHeading(_ title: String) -> some View {
+        Text(title).font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
+    }
+
+    private func settingAction(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon).frame(width: 19)
+                Text(title)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(ink)
+            .frame(minHeight: 49)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct ConnectionSettingsView: View {
+    @ObservedObject private var profiles: ProfileStore = .shared
+    @ObservedObject private var tor: TorTransportManager = .shared
+    @ObservedObject private var cover: CoverTrafficController = .shared
+    @Environment(\.dismiss) private var dismiss
+
+    private let ink = Color(red: 0.10, green: 0.09, blue: 0.13)
+    private let canvas = Color(red: 0.98, green: 0.97, blue: 0.99)
+    private let lime = Color(red: 0.74, green: 0.99, blue: 0.09)
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 25) {
+                HStack {
+                    Button { dismiss() } label: {
+                        Label("RABBITNOTES", systemImage: "hare")
+                            .font(.system(size: 19, weight: .black, design: .rounded))
+                            .foregroundStyle(ink)
                     }
+                    Spacer()
+                    BurnButton()
+                }
+                .padding(.bottom, 5)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionHeading("INSTÄLLNINGAR")
+                    Text("ANSLUTNING")
+                        .font(.system(size: 40, weight: .black, design: .rounded))
+                        .foregroundStyle(ink)
                 }
 
-                Section {
-                    Button { changing = .unlock } label: { Label("Byt upplåsningsgest", systemImage: "hand.draw") }
-                    Button { changing = .duress } label: { Label("Byt nödgest", systemImage: "exclamationmark.triangle") }
-                    Button { lock.lock() } label: { Label("Lås appen nu", systemImage: "lock.fill") }
-                } header: {
-                    Text("Lås och nödgest")
-                } footer: {
-                    Text("Nödgesten öppnar appen precis som den vanliga gesten och raderar samtidigt allt, utan att visa något.")
-                }
-
-                Section {
-                    Picker("Standardtid", selection: Binding(
-                        get: { profiles.profile.defaultBurn },
-                        set: { profiles.setDefaultBurn($0) }
-                    )) {
-                        ForEach(BurnAfterReading.allCases) { option in Text(option.title).tag(option) }
-                    }
-                } header: {
-                    Text("Självförstörande meddelanden")
-                } footer: {
-                    Text("Gäller nya kontakter. Varje kontakt kan ha ett eget val.")
-                }
-
-                Section {
+                VStack(alignment: .leading, spacing: 20) {
                     HStack {
-                        Circle().fill(tor.state.isConnected ? Color.green : Color.orange).frame(width: 9, height: 9)
-                        Text(tor.state.statusText).font(.subheadline)
+                        Circle().fill(tor.state.isConnected ? lime : .orange).frame(width: 8, height: 8)
+                        Text("TOR-KRETS").font(.system(size: 11, weight: .bold)).foregroundStyle(lime)
                         Spacer()
-                        Text("\(torPercent) %").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                        Text("\(torPercent) %").font(.system(size: 12, design: .monospaced)).foregroundStyle(.white)
                     }
-                    ProgressView(value: Double(torPercent), total: 100).tint(.green)
-                    Button { tor.requestNewCircuit(); showBanner("Ny Tor-krets begärd.") } label: {
-                        Label("Ny Tor-krets", systemImage: "arrow.triangle.2.circlepath")
+                    Text(tor.state.isConnected ? "Ansluten via Tor" : tor.state.statusText)
+                        .font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(.white)
+                    HStack(spacing: 0) {
+                        ForEach(0..<4) { step in
+                            Circle()
+                                .fill(torPercent >= step * 33 ? lime : Color.white.opacity(0.25))
+                                .frame(width: 8, height: 8)
+                            if step < 3 {
+                                Rectangle().fill(lime.opacity(0.75)).frame(height: 1)
+                            }
+                        }
                     }
-                } header: {
-                    Text("Tor-krets")
-                } footer: {
-                    Text("Ingen trafik går ut förrän kretsen är klar. Appen faller aldrig tillbaka på en direkt anslutning.")
+                    Button { tor.requestNewCircuit() } label: {
+                        Label("Ny Tor-krets", systemImage: "arrow.counterclockwise")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(.white)
+                    }
                 }
+                .padding(19)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(ink, in: RoundedRectangle(cornerRadius: 21))
 
-                // ETAPP 16: temat. Ljust är standard; "Följ iOS" finns för den som hellre låter systemet
-                // bestämma, men är inte standard, eftersom en app som byter utseende av sig själv är en
-                // app vars utseende användaren inte valt.
-                Section {
-                    Picker("Tema", selection: Binding(get: { profiles.profile.appTheme },
-                                                      set: { profiles.setTheme($0) })) {
+                Text("Trafik skickas först när kretsen är klar.")
+                    .font(.system(size: 14)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.top, -13)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionHeading("UTSEENDE")
+                    Picker("Utseende", selection: Binding(
+                        get: { profiles.profile.appTheme },
+                        set: { profiles.setTheme($0) }
+                    )) {
                         ForEach(AppTheme.allCases) { theme in
                             Text(theme.title).tag(theme)
                         }
                     }
                     .pickerStyle(.segmented)
-                } header: {
-                    Text("Utseende")
-                } footer: {
-                    Text("Gäller hela appen.")
+                    .labelsHidden()
                 }
 
-                // ETAPP 15: cover traffic. The switch is the user's; the pauses are not, and the status
-                // line says which of the two is keeping it quiet so the switch never lies about what is
-                // happening on the wire.
-                Section {
-                    Toggle(isOn: Binding(get: { profiles.profile.usesCoverTraffic },
-                                         set: { on in
-                                             profiles.setCoverTraffic(on)
-                                             cover.setEnabled(on)
-                                         })) {
-                        Text("Konstant brusflöde")
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionHeading("SKYDDSTRAFIK")
+                    VStack(alignment: .leading, spacing: 12) {
+                        Toggle("Konstant brusflöde", isOn: Binding(
+                            get: { profiles.profile.usesCoverTraffic },
+                            set: { on in
+                                profiles.setCoverTraffic(on)
+                                cover.setEnabled(on)
+                            }
+                        ))
+                        .tint(lime)
+                        .font(.system(size: 16, weight: .medium))
+                        Text("Skickar tomma kuvert med varierande intervall. Använder extra data och batteri.")
+                            .font(.system(size: 14)).foregroundStyle(.secondary)
                     }
-                    HStack {
-                        Circle().fill(cover.isRunning ? Color.green : Color.secondary.opacity(0.4)).frame(width: 9, height: 9)
-                        Text(cover.conditions.statusText).font(.subheadline)
-                        Spacer()
-                        if cover.sentCount > 0 {
-                            Text("\(cover.sentCount) attrapper").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 19))
+                    .overlay(RoundedRectangle(cornerRadius: 19).stroke(ink.opacity(0.12)))
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionHeading("SJÄLVFÖRSTÖRANDE MEDDELANDEN")
+                    Menu {
+                        ForEach(BurnAfterReading.allCases) { option in
+                            Button(option.title) { profiles.setDefaultBurn(option) }
                         }
-                    }
-                } header: {
-                    Text("Cover Traffic")
-                } footer: {
-                    Text("Skickar tomma kuvert med varierande intervall så att tidpunkten för riktiga meddelanden blir svårare att se. Utan kontakter används en decoy-kö. Pausas vid lås, bakgrund eller tappad Tor-krets. Förbrukar data och batteri.")
-                }
-
-                // ETAPP 15: what the key exchange actually is on this device, not what it would be on a
-                // newer one. Said plainly, because a security claim that is only true on some phones is
-                // worse than no claim at all.
-                Section {
-                    HStack {
-                        Image(systemName: PostQuantumKEM.isAvailable ? "lock.shield.fill" : "lock.shield")
-                            .foregroundStyle(PostQuantumKEM.isAvailable ? .green : .secondary)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(PostQuantumKEM.isAvailable ? "X25519 + ML-KEM-768" : "Endast X25519")
-                                .font(.subheadline)
-                            Text(PostQuantumKEM.isAvailable
-                                 ? "Nya parningar kombinerar båda. Motparten måste också ha ML-KEM."
-                                 : "ML-KEM kräver iOS 26. Nya parningar blir klassiska på den här enheten.")
-                                .font(.footnote).foregroundStyle(.secondary)
+                    } label: {
+                        HStack {
+                            Label("Standardtid", systemImage: "clock").fontWeight(.medium)
+                            Spacer()
+                            Text(profiles.profile.defaultBurn.title).foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                         }
-                    }
-                } header: {
-                    Text("Nyckelutbyte")
-                } footer: {
-                    Text("Nya parningar använder båda algoritmerna när båda enheter stöder ML-KEM. Det försvårar framtida kvantdekryptering; äldre parningar behåller sitt nuvarande skydd.")
-                }
-
-                Section {
-                    Text("Ditt säkerhetsnummer byts när du roterar nycklarna. Alla kontakter måste verifiera dig på nytt.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Button(role: .destructive) { rotateWarning = true } label: {
-                        Label("Rotera enhetsnycklar", systemImage: "key.horizontal")
-                    }
-                } header: {
-                    Text("Nycklar")
-                }
-
-                Section("Röstskydd") {
-                    NavigationLink { VoiceStudioView(bridge: bridge) } label: {
-                        Label("Röstskyddsstudio", systemImage: "waveform")
+                        .foregroundStyle(ink)
+                        .font(.system(size: 15))
+                        .padding(17)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 18))
+                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(ink.opacity(0.12)))
                     }
                 }
-
-                Section {
-                    Label("AI-avatargenerator", systemImage: "sparkles")
-                        .foregroundStyle(.secondary)
-                    Text("Avatargeneratorn är inte byggd ännu. Bilderna ska stanna på enheten.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } header: {
-                    Text("Kommande")
-                }
             }
-            .navigationTitle("Inställningar")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarLeading) { BurnButton() } }
-            .safeAreaInset(edge: .bottom) {
-                if let banner {
-                    Label(banner, systemImage: "checkmark.circle.fill")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.green)
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(.regularMaterial, in: Capsule())
-                        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
-                        .padding(.bottom, 8)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .animation(.easeInOut(duration: 0.2), value: banner)
-            .onAppear { alias = profiles.profile.alias }
-            .sheet(item: $changing) { kind in
-                GestureChangeView(kind: kind) { showBanner("\(kind.title) sparad.") }
-            }
-            .alert("Rotera enhetsnycklar?", isPresented: $rotateWarning) {
-                Button("Avbryt", role: .cancel) {}
-                Button("Rotera", role: .destructive) {
-                    identity.burnIdentity()
-                    tor.requestNewCircuit()
-                    bridge.pushIdentityState()
-                    showBanner("Nya enhetsnycklar skapade.")
-                }
-            } message: {
-                Text("Dina gamla nycklar raderas. Befintliga kontakter kan inte längre skriva till dig förrän ni bytt inbjudan igen.")
-            }
+            .padding(.horizontal, 18)
+            .padding(.top, 20)
+            .padding(.bottom, 24)
         }
+        .background(canvas.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
     }
 
     private var torPercent: Int {
@@ -215,14 +287,8 @@ struct SettingsDetailsView: View {
         }
     }
 
-    private func showBanner(_ message: String) {
-        bannerGeneration += 1
-        let generation = bannerGeneration
-        banner = message
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
-            guard bannerGeneration == generation else { return }
-            banner = nil
-        }
+    private func sectionHeading(_ title: String) -> some View {
+        Text(title).font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
     }
 }
 
@@ -394,10 +460,9 @@ struct SettingsView: View {
                         .background(Color(red: 0.93, green: 0.92, blue: 0.94), in: RoundedRectangle(cornerRadius: 19))
                     }
 
-                    // Existing settings remain reachable until their dedicated screens are designed.
                     NavigationLink { SettingsDetailsView(bridge: bridge) } label: {
                         HStack {
-                            Text("Fler inställningar")
+                            Text("Profil och applås")
                             Spacer()
                             Image(systemName: "chevron.right")
                         }
@@ -405,6 +470,16 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                     }
                     .padding(.top, 12)
+
+                    NavigationLink { ConnectionSettingsView() } label: {
+                        HStack {
+                            Text("Anslutning och utseende")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    }
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 20)
@@ -429,3 +504,4 @@ struct SettingsView: View {
         Text(title).font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
     }
 }
+
