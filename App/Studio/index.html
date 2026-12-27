@@ -592,6 +592,20 @@ body>.toolbar,.hint,.stage::before{display:none!important}
 .chat-empty-art svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .chat-empty h2{font-size:24px;line-height:1.15;letter-spacing:-.035em;font-weight:720}
 .chat-empty p{max-width:310px;margin-top:8px;font-size:15px;line-height:1.35;color:var(--mut)}
+/* Default chat wallpaper: one stationary droplet layer below scrolling content. */
+.screen[data-theme="light"]{--glass-top:rgba(248,246,253,.93);--glass-mid:rgba(248,246,253,.72);--glass-end:rgba(248,246,253,0)}
+.screen[data-theme="light"] .app{background:linear-gradient(180deg,rgba(250,248,255,.48),rgba(250,248,255,.57)),url("DropletBackground.png") center center/cover no-repeat!important}
+.screen[data-theme="dark"] .app{background:linear-gradient(180deg,rgba(12,10,20,.75),rgba(12,10,20,.80)),url("DropletBackground.png") center center/cover no-repeat!important}
+.app .chat{background:transparent!important}
+.app::after{background:transparent!important}
+.app .header::before{backdrop-filter:blur(32px) saturate(120%);-webkit-backdrop-filter:blur(32px) saturate(120%)}
+/* Composer states: the symbols change on the first non-whitespace character. */
+.composer .mic,.composer[data-has-text="true"] .mic{background:transparent!important;border:0!important;box-shadow:none!important;color:#18171D!important}
+.composer .mic svg{width:25px!important;height:25px!important}
+.composer .note-toggle::before{background:#EDF7D0}
+.composer .note-toggle[aria-pressed="true"]::before{background:#E4F3B4}
+.composer[data-has-text="true"] .note-toggle::before{background:#F7DCE8}
+.composer[data-has-text="true"] .note-toggle svg{color:#963656!important}
 </style>
 </head>
 <body data-theme="light">
@@ -1079,7 +1093,7 @@ async function alexReply(text) {
 /* ---------- Composer ---------- */
 let mode = 'text', ttl = '24 h', busy = false;
 let pendingNoteMeta = null;
-function composerHasText() { return msg.value.length > 0; }
+function composerHasText() { return msg.value.trim().length > 0; }
 function syncComposerButtons() {
   const has = composerHasText();
   composer.dataset.hasText = String(has);
@@ -1863,4 +1877,5 @@ seed();
 </script>
 </body>
 </html>
+
 
