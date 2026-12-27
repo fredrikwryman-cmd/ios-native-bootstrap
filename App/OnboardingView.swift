@@ -21,7 +21,6 @@ struct OnboardingView: View {
         ZStack {
             Color(uiColor: .systemBackground).ignoresSafeArea()
             VStack(spacing: 0) {
-                if step == .profile { progressBar }
                 Group {
                     switch step {
                     case .intro: intro
@@ -214,25 +213,121 @@ struct OnboardingView: View {
     // MARK: Step 4
 
     private var profileStep: some View {
-        VStack(spacing: 0) {
+        let ink = Color(red: 0.10, green: 0.09, blue: 0.13)
+        let paper = Color(red: 0.98, green: 0.97, blue: 0.99)
+        let lavender = Color(red: 0.91, green: 0.89, blue: 0.95)
+        let lime = Color(red: 0.76, green: 0.99, blue: 0.16)
+
+        return VStack(spacing: 0) {
             ScrollView {
-                VStack(spacing: 22) {
-                    Text("Din profil").font(.title2.bold()).foregroundStyle(.primary).padding(.top, 20)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        RabbitWelcomeRabbit(monochrome: true)
+                            .frame(width: 26, height: 26)
+                            .accessibilityHidden(true)
+                        Text("RABBITNOTES")
+                            .font(.system(.headline, design: .default, weight: .black))
+                            .fontWidth(.condensed)
+                        Spacer()
+                        Text("4 av 4")
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                    }
+                    .padding(.top, 16)
+
+                    HStack(spacing: 6) {
+                        ForEach(0..<4) { index in
+                            Capsule()
+                                .fill(index == 3 ? lime : ink)
+                                .frame(height: 4)
+                        }
+                    }
+                    .padding(.top, 20)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Steg 4 av 4")
+
+                    Text("DIN PROFIL")
+                        .font(.system(size: 42, weight: .black))
+                        .fontWidth(.condensed)
+                        .tracking(-1)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 48)
+
                     Text("Allt här är frivilligt och ligger bara på enheten.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                    ProfileEditor(profiles: profiles, alias: $alias, showsPortrait: false, showsAvatarActions: false)
+                        .font(.body)
+                        .foregroundStyle(ink.opacity(0.7))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 10)
+
+                    AvatarCarousel(profiles: profiles)
+                        .padding(.vertical, 24)
+                        .frame(maxWidth: .infinity)
+                        .background(lavender, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .padding(.top, 28)
+
+                    Text("VISNINGSNAMN")
+                        .font(.caption.weight(.bold))
+                        .tracking(1.3)
+                        .foregroundStyle(ink.opacity(0.6))
+                        .padding(.top, 30)
+
+                    TextField("Välj ett namn (valfritt)", text: $alias)
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 16)
+                        .frame(height: 52)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(ink.opacity(0.12), lineWidth: 1)
+                        }
+                        .onChange(of: alias) { _, value in profiles.setAlias(value) }
+                        .padding(.top, 10)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle("Visa onlinestatus", isOn: Binding(
+                            get: { profiles.profile.showsOnlineStatus },
+                            set: { profiles.setShowsOnlineStatus($0) }
+                        ))
+                        .font(.body.weight(.semibold))
+                        .tint(lime)
+                        Text("Onlinestatus är avstängd som standard. Påslagen visar den för dina kontakter när du är aktiv.")
+                            .font(.footnote)
+                            .foregroundStyle(ink.opacity(0.65))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(ink.opacity(0.12), lineWidth: 1)
+                    }
+                    .padding(.top, 20)
+                    .padding(.bottom, 28)
                 }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 24)
+                .frame(maxWidth: 480, alignment: .leading)
+                .padding(.horizontal, 20)
+                .frame(maxWidth: .infinity)
             }
+            .scrollIndicators(.hidden)
+
             Button { finish() } label: {
-                Text("Klar").frame(maxWidth: .infinity)
+                Label("Klar", systemImage: "checkmark")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 54)
             }
-            .buttonStyle(.borderedProminent).tint(.green).controlSize(.large)
+            .buttonStyle(.plain)
+            .background(lime, in: Capsule())
             .disabled(unlockGesture == nil)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 28)
+            .frame(maxWidth: 480)
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 14)
+            .frame(maxWidth: .infinity)
+            .background(paper)
         }
+        .foregroundStyle(ink)
+        .background(paper.ignoresSafeArea())
     }
 
     private func finish() {
