@@ -1,6 +1,7 @@
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
+import ImageIO
 #endif
 
 /// Drives one press, wherever it was made: the toolbar of any tab or the chat's own header.
@@ -29,6 +30,9 @@ final class BurnController: ObservableObject {
 
     func beginHold() {
         guard !isHolding else { return }
+        #if canImport(UIKit)
+        BurnTransitionCoordinator.shared.prepareSnapshot()
+        #endif
         isHolding = true
         elapsed = 0
         firedPulses = 0
@@ -67,8 +71,14 @@ final class BurnController: ObservableObject {
         self.started = nil
         switch BurnCountdown.outcome(forPressOf: total) {
         case .stealthLock:
+            #if canImport(UIKit)
+            BurnTransitionCoordinator.shared.discardPreparedSnapshot()
+            #endif
             StealthLock.shared.lock()
         case .cancelled:
+            #if canImport(UIKit)
+            BurnTransitionCoordinator.shared.discardPreparedSnapshot()
+            #endif
             elapsed = 0
         case .totalBurn:
             detonate()
@@ -96,6 +106,7 @@ final class BurnController: ObservableObject {
 
     private func performBurn() {
         #if canImport(UIKit)
+        BurnTransitionCoordinator.shared.start()
         UINotificationFeedbackGenerator().notificationOccurred(.error)
         #endif
         StealthLock.shared.burn()
@@ -116,6 +127,125 @@ final class BurnController: ObservableObject {
     private static let impact = UIImpactFeedbackGenerator(style: .medium)
     #endif
 }
+
+#if canImport(UIKit)
+/// Keeps the old screen above the live app until the fire is fully opaque. The app is
+/// erased immediately; only a transient in-memory image remains during the animation.
+final class BurnTransitionCoordinator: NSObject {
+    static let shared = BurnTransitionCoordinator()
+
+    private let frameRate = 24.0
+    private let revealFrame = 59 // The source is completely opaque at frames 53...64.
+    private var preparedSnapshot: UIImage?
+    private var overlayWindow: UIWindow?
+    private var previousKeyWindow: UIWindow?
+    private var oldScreenView: UIImageView?
+    private var flameView: UIImageView?
+    private var frames: CGImageSource?
+    private var displayLink: CADisplayLink?
+    private var startTime: CFTimeInterval = 0
+    private var shownFrame = -1
+    private var resignObserver: NSObjectProtocol?
+
+    func prepareSnapshot() {
+        guard overlayWindow == nil else { return }
+        guard let window = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .flatMap({ $0.windows })
+            .first(where: { $0.isKeyWindow }) else { return }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = window.screen.scale
+        preparedSnapshot = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { context in
+            if !window.drawHierarchy(in: window.bounds, afterScreenUpdates: false) {
+                window.layer.render(in: context.cgContext)
+            }
+        }
+    }
+
+    func discardPreparedSnapshot() { preparedSnapshot = nil }
+
+    func start() {
+        guard overlayWindow == nil else { return }
+        guard let image = preparedSnapshot,
+              let scene = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive }),
+              let url = Bundle.main.url(forResource: "BurnFlame", withExtension: "png", subdirectory: "Studio"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetCount(source) == 96 else {
+            preparedSnapshot = nil
+            return
+        }
+
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        window.windowLevel = .alert + 1
+        window.backgroundColor = .clear
+        window.isOpaque = false
+        let controller = UIViewController()
+        controller.view.backgroundColor = .clear
+        controller.view.isOpaque = false
+        window.rootViewController = controller
+        let oldView = UIImageView(image: image)
+        oldView.frame = controller.view.bounds
+        oldView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        oldView.contentMode = .scaleToFill
+        controller.view.addSubview(oldView)
+        let fireView = UIImageView()
+        fireView.frame = controller.view.bounds
+        fireView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        fireView.contentMode = .scaleToFill
+        controller.view.addSubview(fireView)
+
+        frames = source
+        oldScreenView = oldView
+        flameView = fireView
+        previousKeyWindow = scene.windows.first(where: { $0.isKeyWindow })
+        overlayWindow = window
+        showFrame(0)
+        window.makeKeyAndVisible()
+        startTime = CACurrentMediaTime()
+        shownFrame = 0
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.finish() }
+        let link = CADisplayLink(target: self, selector: #selector(advanceFrame))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    @objc private func advanceFrame() {
+        let frame = min(95, Int((CACurrentMediaTime() - startTime) * frameRate))
+        if frame != shownFrame { showFrame(frame); shownFrame = frame }
+        if frame >= 95 { finish() }
+    }
+
+    private func showFrame(_ index: Int) {
+        guard let frames, let cgImage = CGImageSourceCreateImageAtIndex(frames, index, nil) else { return }
+        flameView?.image = UIImage(cgImage: cgImage)
+        if index >= revealFrame {
+            oldScreenView?.removeFromSuperview()
+            oldScreenView = nil
+            preparedSnapshot = nil
+        }
+    }
+
+    private func finish() {
+        displayLink?.invalidate()
+        displayLink = nil
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        resignObserver = nil
+        overlayWindow?.isHidden = true
+        overlayWindow = nil
+        previousKeyWindow?.makeKey()
+        previousKeyWindow = nil
+        oldScreenView = nil
+        flameView = nil
+        frames = nil
+        preparedSnapshot = nil
+    }
+}
+#endif
 
 /// The button itself. Same size and same behaviour in every toolbar: 36 x 36, red, always reachable.
 struct BurnButton: View {

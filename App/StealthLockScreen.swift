@@ -38,7 +38,17 @@ struct StealthLockScreen: View {
                 guard let gesture else { return }
                 // The duress gesture opens exactly like the real one; by then everything is gone.
                 // A rejected gesture is answered with silence.
-                _ = lock.attempt(gesture)
+                #if canImport(UIKit)
+                BurnTransitionCoordinator.shared.prepareSnapshot()
+                #endif
+                let result = lock.attempt(gesture)
+                #if canImport(UIKit)
+                if result == .duress {
+                    BurnTransitionCoordinator.shared.start()
+                } else {
+                    BurnTransitionCoordinator.shared.discardPreparedSnapshot()
+                }
+                #endif
             }
             .ignoresSafeArea()
 

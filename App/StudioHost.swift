@@ -1028,6 +1028,9 @@ struct StudioRoot: View {
             bridge.reloadChatAfterUnlock()
         }
         lock.onBurn {
+            bridge.showIdentitySheet = false
+            bridge.contactCard = nil
+            bridge.showVoiceStudio = false
             // Everything a burn destroys includes the pairing the noise was going to, so the counter and
             // the schedule go with it.
             CoverTrafficController.shared.reset()
