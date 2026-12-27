@@ -16,105 +16,175 @@ struct IdentitySheetView: View {
     @State private var showScanner = false
     @State private var showBurnConfirm = false
 
+    private let ink = Color(red: 0.10, green: 0.09, blue: 0.13)
+    private let lime = Color(red: 0.74, green: 0.99, blue: 0.09)
+
     var body: some View {
         NavigationStack {
-            List {
-                Section("Profil") {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
                     HStack {
+                        Text("♧  RABBITNOTES").font(.system(size: 19, weight: .black, design: .rounded))
                         Spacer()
-                        AvatarView(avatar: profiles.profile.avatar, initial: profiles.profile.alias,
-                                   side: 96, generation: profiles.avatarGeneration,
-                                   showsOnlineDot: profiles.profile.showsOnlineStatus)
-                        Spacer()
-                    }.padding(.vertical, 12)
-                    ProfileEditor(profiles: profiles, alias: $profileAlias, showsAlias: false, showsPortrait: false, showsCarousel: false, showsOnlineStatus: false)
-                    TextField("Visningsnamn (valfritt)", text: $profileAlias)
-                        .textInputAutocapitalization(.words)
-                        .autocorrectionDisabled()
-                        .onChange(of: profileAlias) { _, value in profiles.setAlias(value) }
-                }
-                Section("Din kryptografiska enhetsidentitet") {
-                    HStack {
-                        TextField("Kodnamn", text: $aliasDraft).textInputAutocapitalization(.words)
-                        Button("Spara") { identity.updateDisplayName(aliasDraft); statusBanner = "Kodnamn uppdaterat." }
-                            .buttonStyle(.borderedProminent).tint(.green)
+                        if embedded { BurnButton() }
+                        else { Button("Klar") { dismiss() } }
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Eget nyckelfingeravtryck (Keychain)").font(.caption).foregroundStyle(.secondary)
-                        Text(identity.ownFingerprint).font(.system(.footnote, design: .monospaced))
+                    .padding(.bottom, 6)
+
+                    Text("IDENTITET")
+                        .font(.system(size: 42, weight: .black, design: .rounded))
+                        .foregroundStyle(ink)
+
+                    VStack(alignment: .leading, spacing: 19) {
+                        Label("ENHETSIDENTITET", systemImage: "person.text.rectangle")
+                            .font(.system(size: 11, weight: .bold)).foregroundStyle(lime)
+
+                        HStack(spacing: 12) {
+                            TextField("Kodnamn", text: $aliasDraft)
+                                .font(.system(size: 25, weight: .medium))
+                                .foregroundStyle(.white)
+                                .textInputAutocapitalization(.words)
+                            Button("Spara") {
+                                identity.updateDisplayName(aliasDraft)
+                                statusBanner = "Kodnamn uppdaterat."
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16).padding(.vertical, 10)
+                            .background(Color.white.opacity(0.10), in: Capsule())
+                        }
+
+                        Divider().overlay(Color.white.opacity(0.16))
+                        Text("Nyckelfingeravtryck").font(.subheadline).foregroundStyle(.white.opacity(0.63))
+                        Text(identity.ownFingerprint)
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .minimumScaleFactor(0.7)
+                            .lineLimit(1)
+
+                        if let queue = store.inviteQueue(),
+                           let qr = makeQRCode(from: identity.inviteURL(inboxQueue: queue)?.absoluteString ?? identity.inviteCode(inboxQueue: queue)) {
+                            HStack {
+                                Spacer()
+                                Image(uiImage: qr).interpolation(.none).resizable().scaledToFit()
+                                    .frame(width: 142, height: 142)
+                                    .padding(12)
+                                    .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                                Spacer()
+                            }
+                        }
                     }
-                    if let queue = store.inviteQueue(), let qr = makeQRCode(from: identity.inviteURL(inboxQueue: queue)?.absoluteString ?? identity.inviteCode(inboxQueue: queue)) {
-                        HStack {
-                            Spacer()
-                            Image(uiImage: qr).interpolation(.none).resizable().scaledToFit()
-                                .frame(width: 180, height: 180).padding(10).background(Color.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 14))
-                            Spacer()
-                        }.padding(.vertical, 6)
-                    }
-                    HStack(spacing: 12) {
+                    .padding(19)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(ink, in: RoundedRectangle(cornerRadius: 22))
+
+                    HStack(spacing: 10) {
                         Button {
                             if let queue = store.inviteQueue() {
                                 UIPasteboard.general.string = identity.inviteURL(inboxQueue: queue)?.absoluteString ?? identity.inviteCode(inboxQueue: queue)
                                 statusBanner = "Inbjudningslänk kopierad."
                             }
-                        } label: { Label("Kopiera länk", systemImage: "doc.on.doc").frame(maxWidth: .infinity) }
-                        .buttonStyle(.bordered)
+                        } label: {
+                            Label("Kopiera länk", systemImage: "doc.on.doc")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.vertical, 14)
+                        .background(Color(red: 0.91, green: 0.90, blue: 0.93), in: Capsule())
+
                         if let queue = store.inviteQueue(), let url = identity.inviteURL(inboxQueue: queue) {
-                            ShareLink(item: url) { Label("Dela ID", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity) }
-                                .buttonStyle(.borderedProminent).tint(.green)
+                            ShareLink(item: url) {
+                                Label("Dela ID", systemImage: "square.and.arrow.up")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.vertical, 14)
+                            .background(lime, in: Capsule())
                         }
                     }
-                }
-                Section("Lägg till kontakt (QR eller kod)") {
-                    Button { showScanner = true } label: { Label("Skanna kontaktens QR-kod", systemImage: "qrcode.viewfinder") }
-                    HStack {
-                        TextField("Klistra in rabbit://contact?d=...", text: $pasteCode)
-                            .font(.system(.footnote, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never)
-                        Button("Lägg till") { importRaw(pasteCode) }
-                            .disabled(pasteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-                if !store.contacts.isEmpty {
-                    Section("Betrodda kontakter (\(store.contacts.count))") {
-                        ForEach(store.contacts) { c in
-                            VStack(alignment: .leading, spacing: 6) {
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(ink)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("LÄGG TILL KONTAKT")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        VStack(spacing: 0) {
+                            Button { showScanner = true } label: {
                                 HStack {
-                                    Text(c.name).font(.headline)
+                                    Label("Skanna kontaktens QR-kod", systemImage: "qrcode.viewfinder")
                                     Spacer()
-                                    if c.verified { Label("Verifierad", systemImage: "checkmark.seal.fill").font(.caption).foregroundStyle(.green) }
-                                    else { Text("Overifierad").font(.caption).foregroundStyle(.orange) }
+                                    Image(systemName: "chevron.right")
                                 }
-                                Text("Säkerhetsnummer: \(c.safetyNumber)").font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
+                                .foregroundStyle(ink)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.vertical, 15)
+                            Divider()
+                            HStack {
+                                TextField("Klistra in inbjudningslänk", text: $pasteCode)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                Button("Lägg till") { importRaw(pasteCode) }
+                                    .disabled(pasteCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                            .padding(.vertical, 15)
+                        }
+                        .font(.system(size: 15))
+                        .padding(.horizontal, 16)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 18))
+                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.black.opacity(0.12)))
+                    }
+
+                    Button(role: .destructive) { showBurnConfirm = true } label: {
+                        Label("Bränn identitet och radera nycklar", systemImage: "flame")
+                            .font(.system(size: 15, weight: .medium))
+                    }
+                    .padding(.leading, 7)
+
+                    if !store.contacts.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("BETRODDA KONTAKTER")
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                            ForEach(store.contacts) { contact in
                                 HStack {
-                                    Button(c.id == store.activeContact?.id ? "Aktiv i chatt" : "Välj i chatt") { store.selectedContactID = c.id }
-                                        .buttonStyle(.bordered).controlSize(.small)
-                                    Button(c.verified ? "Avverifiera" : "Markera verifierad") { store.setVerified(id: c.id, verified: !c.verified) }
-                                        .buttonStyle(.bordered).controlSize(.small)
+                                    Text(contact.name)
+                                    Spacer()
+                                    Button("Välj i chatt") { store.selectedContactID = contact.id }
+                                        .font(.caption)
                                 }
-                            }.padding(.vertical, 4)
-                        }.onDelete { offsets in offsets.map { store.contacts[$0].id }.forEach { store.removeContact(id: $0) } }
+                                .padding(15)
+                                .background(.white, in: RoundedRectangle(cornerRadius: 14))
+                            }
+                        }
+                    }
+
+                    if let statusBanner {
+                        Text(statusBanner).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                if let statusBanner { Section { Text(statusBanner).font(.footnote).foregroundStyle(.green) } }
-                Section {
-                    Button(role: .destructive) { showBurnConfirm = true } label: { Label("Bränn identitet & radera nycklar", systemImage: "flame.fill") }
-                } footer: { Text("Raderar dina privata nycklar i Keychain och alla kontakter omedelbart och skapar ett nytt anonymt ID.") }
+                .padding(.horizontal, 18)
+                .padding(.top, 20)
+                .padding(.bottom, 24)
             }
-            .navigationTitle("Identitet & Nycklar").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                // The BURN button belongs in the tab's own bar, not in the modal sheet, where the
-                // sheet already covers it.
-                if embedded { ToolbarItem(placement: .topBarLeading) { BurnButton() } }
-                if !embedded { ToolbarItem(placement: .topBarTrailing) { Button("Klar") { dismiss() } } }
-            }
+            .background(Color(red: 0.98, green: 0.97, blue: 0.99).ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
             .onAppear {
                 aliasDraft = identity.displayName
                 profileAlias = profiles.profile.alias
             }
-            .sheet(isPresented: $showScanner) { QRCodeScannerSheet { scanned in showScanner = false; importRaw(scanned) } }
+            .sheet(isPresented: $showScanner) {
+                QRCodeScannerSheet { scanned in showScanner = false; importRaw(scanned) }
+            }
             .confirmationDialog("Bränna din nuvarande identitet?", isPresented: $showBurnConfirm, titleVisibility: .visible) {
-                Button("Bränn nycklar & skapa nytt ID", role: .destructive) { store.wipeAll(); identity.burnIdentity(); TorTransportManager.shared.burnIdentity(); aliasDraft = identity.displayName; statusBanner = "Ny kryptografisk identitet skapad." }
+                Button("Bränn nycklar & skapa nytt ID", role: .destructive) {
+                    store.wipeAll()
+                    identity.burnIdentity()
+                    TorTransportManager.shared.burnIdentity()
+                    aliasDraft = identity.displayName
+                    statusBanner = "Ny kryptografisk identitet skapad."
+                }
                 Button("Avbryt", role: .cancel) {}
             }
         }
@@ -180,3 +250,4 @@ private struct QRCodeScannerSheet: UIViewControllerRepresentable {
         }
     }
 }
+

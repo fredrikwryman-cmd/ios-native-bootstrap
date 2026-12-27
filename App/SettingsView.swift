@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Flik 4. Everything that decides how the app behaves when it is attacked, in one place.
-struct SettingsView: View {
+struct SettingsDetailsView: View {
     @ObservedObject var bridge: StudioBridge
     @ObservedObject var lock: StealthLock = .shared
     @ObservedObject var profiles: ProfileStore = .shared
@@ -229,7 +229,7 @@ struct SettingsView: View {
 /// Records a replacement gesture. The old pair is only overwritten once the new gesture has been drawn
 /// twice the same way, so a half-finished change cannot lock the user out.
 struct GestureChangeView: View {
-    let kind: SettingsView.GestureKind
+    let kind: SettingsDetailsView.GestureKind
     var onSaved: () -> Void
 
     @ObservedObject private var lock: StealthLock = .shared
@@ -297,5 +297,135 @@ struct GestureChangeView: View {
             onSaved()
             dismiss()
         }
+    }
+}
+
+
+
+// The Security screen is the Settings tab. Its own content scrolls while the system TabView
+// keeps the same footer in place on every tab, including screens designed later.
+struct SettingsView: View {
+    @ObservedObject var bridge: StudioBridge
+    @ObservedObject private var identity: IdentityManager = .shared
+    @ObservedObject private var tor: TorTransportManager = .shared
+    @State private var rotateWarning = false
+
+    private let ink = Color(red: 0.10, green: 0.09, blue: 0.13)
+    private let canvas = Color(red: 0.98, green: 0.97, blue: 0.99)
+    private let lime = Color(red: 0.74, green: 0.99, blue: 0.09)
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    HStack {
+                        Text("♧  RABBITNOTES").font(.system(size: 19, weight: .black, design: .rounded))
+                        Spacer()
+                        BurnButton()
+                    }
+                    .padding(.bottom, 8)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("INSTÄLLNINGAR").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
+                        Text("SÄKERHET").font(.system(size: 42, weight: .black, design: .rounded)).foregroundStyle(ink)
+                    }
+
+                    VStack(alignment: .leading, spacing: 19) {
+                        Label("NYCKELUTBYTE", systemImage: "checkmark.shield")
+                            .font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary)
+                        Text(PostQuantumKEM.isAvailable ? "X25519 + ML-KEM-768" : "Endast X25519")
+                            .font(.system(size: 24, weight: .medium)).foregroundStyle(ink)
+                        Text(PostQuantumKEM.isAvailable
+                             ? "Nya parningar kombinerar båda. Motparten måste också ha ML-KEM."
+                             : "ML-KEM kräver iOS 26. Nya parningar använder X25519 på den här enheten.")
+                            .font(.system(size: 15)).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(19)
+                    .background(Color(red: 0.90, green: 0.88, blue: 0.95), in: RoundedRectangle(cornerRadius: 21))
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        sectionHeading("ENHETSNYCKLAR")
+                        VStack(alignment: .leading, spacing: 15) {
+                            Text("Ditt säkerhetsnummer byts. Alla kontakter måste verifiera dig på nytt.")
+                                .font(.system(size: 15)).foregroundStyle(.secondary)
+                            Divider()
+                            Button { rotateWarning = true } label: {
+                                HStack {
+                                    Label("Rotera enhetsnycklar", systemImage: "key.horizontal")
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                }
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(Color(red: 0.66, green: 0.18, blue: 0.31))
+                            }
+                        }
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 19))
+                        .overlay(RoundedRectangle(cornerRadius: 19).stroke(Color.black.opacity(0.10)))
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        sectionHeading("RÖSTSKYDD")
+                        NavigationLink { VoiceStudioView(bridge: bridge) } label: {
+                            HStack {
+                                Label("Röstskyddsstudio", systemImage: "waveform")
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption)
+                            }
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(ink)
+                            .padding(18)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 19))
+                            .overlay(RoundedRectangle(cornerRadius: 19).stroke(Color.black.opacity(0.10)))
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        sectionHeading("KOMMANDE")
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("AI-avatargenerator").font(.system(size: 16, weight: .medium))
+                            Text("Ännu inte tillgänglig.").font(.system(size: 14))
+                        }
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(18)
+                        .background(Color(red: 0.93, green: 0.92, blue: 0.94), in: RoundedRectangle(cornerRadius: 19))
+                    }
+
+                    // Existing settings remain reachable until their dedicated screens are designed.
+                    NavigationLink { SettingsDetailsView(bridge: bridge) } label: {
+                        HStack {
+                            Text("Fler inställningar")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 12)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 20)
+                .padding(.bottom, 24)
+            }
+            .background(canvas.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .alert("Rotera enhetsnycklar?", isPresented: $rotateWarning) {
+                Button("Avbryt", role: .cancel) {}
+                Button("Rotera", role: .destructive) {
+                    identity.burnIdentity()
+                    tor.requestNewCircuit()
+                    bridge.pushIdentityState()
+                }
+            } message: {
+                Text("Dina gamla nycklar raderas. Befintliga kontakter kan inte längre skriva till dig förrän ni bytt inbjudan igen.")
+            }
+        }
+    }
+
+    private func sectionHeading(_ title: String) -> some View {
+        Text(title).font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
     }
 }
