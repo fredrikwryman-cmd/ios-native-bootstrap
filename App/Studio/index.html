@@ -558,6 +558,40 @@ body>.toolbar,.hint,.stage::before{display:none!important}
 .app::after{content:"";position:absolute;left:0;right:0;bottom:0;height:env(safe-area-inset-bottom, 0px);
   background:var(--chat);pointer-events:none;z-index:5}
 .sheet{top:0!important}
+/* Conversation design: content scrolls behind a full-width fading glass header. */
+.screen[data-theme="light"]{--chat:#FAF9FC;--glass-top:rgba(248,246,253,.91);--glass-mid:rgba(248,246,253,.66);--glass-end:rgba(248,246,253,0)}
+.screen[data-theme="dark"]{--glass-top:rgba(18,18,24,.93);--glass-mid:rgba(18,18,24,.70);--glass-end:rgba(18,18,24,0)}
+.app .header{position:absolute!important;top:0;left:0;right:0;height:96px!important;padding:0 12px 20px!important;gap:8px!important;background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;isolation:isolate;z-index:10}
+.app .header::before{content:"";position:absolute;inset:0 0 -18px;z-index:-1;pointer-events:none;background:linear-gradient(to bottom,var(--glass-top) 0%,var(--glass-mid) 66%,var(--glass-end) 100%);backdrop-filter:blur(22px) saturate(135%);-webkit-backdrop-filter:blur(22px) saturate(135%);mask-image:linear-gradient(to bottom,#000 0%,#000 58%,transparent 100%);-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 58%,transparent 100%)}
+.app .header .hd-left{gap:7px;min-width:0;flex:1}
+.app .header .hd-right{gap:7px;flex-shrink:0}
+.app .header .back{width:36px!important;height:54px!important;flex:none;border-radius:0;background:transparent;color:var(--fg)}
+.app .header .back svg{width:31px!important;height:31px!important;stroke-width:2.2}
+.app .header .contact{gap:9px!important;min-width:0;flex:1;text-align:left}
+.app .header .avatar{width:55px!important;height:55px!important;flex:none;border-radius:25%;background-size:cover;background-position:center;font-size:23px!important;overflow:visible}
+.app .header .avatar::after{width:13px;height:13px;right:-2px;bottom:-2px;background:#B8FF23;border:2.5px solid var(--chat);box-shadow:0 0 0 1px rgba(0,0,0,.03)}
+.app .header .c-name{display:block;min-width:0;max-width:100%;font-size:clamp(17px,4.7vw,21px);line-height:1.08;font-weight:760;letter-spacing:-.045em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app .header .c-name svg,.app .header .back-count{display:none!important}
+.app .header .icon-btn{position:relative;width:54px!important;height:54px!important;border-radius:50%!important;overflow:hidden;isolation:isolate;background:rgba(255,255,255,.25)!important;border:1px solid rgba(255,255,255,.65);box-shadow:inset 0 1px 2px rgba(255,255,255,.8),0 6px 18px rgba(25,20,45,.08);backdrop-filter:blur(17px) saturate(135%);-webkit-backdrop-filter:blur(17px) saturate(135%)}
+.app .header .icon-btn svg{width:25px!important;height:25px!important;position:relative;z-index:2;stroke-width:1.9}
+.app .header #callBtn{color:var(--fg);background:radial-gradient(circle at 54% 76%,rgba(190,255,42,.35),rgba(255,255,255,.28) 62%)!important}
+.app .header #callBtn::before{content:"";position:absolute;inset:8px;border-radius:50%;background:radial-gradient(circle,rgba(184,255,35,.38),transparent 65%);filter:blur(5px);pointer-events:none}
+.app .header .burn{color:#2A1513!important;background:linear-gradient(145deg,rgba(255,255,255,.65),rgba(255,255,255,.13))!important;box-shadow:inset 0 1px 2px rgba(255,255,255,.8),0 5px 20px rgba(245,78,33,.25)}
+.app .header .burn::before{content:"";position:absolute;inset:-22%;background:radial-gradient(ellipse at 30% 72%,#FFD333 0%,transparent 33%),radial-gradient(ellipse at 70% 66%,#FF6A21 0%,transparent 41%),conic-gradient(from 25deg,#FEAE30,#F4442B,#FFCA53,#F15A31,#FEAE30);filter:blur(5px);animation:header-fire 3.2s ease-in-out infinite alternate}
+.app .header .burn::after{content:"";position:absolute;inset:0;background:radial-gradient(circle at 28% 40%,rgba(255,240,172,.92) 0 1px,transparent 2px),radial-gradient(circle at 67% 26%,rgba(255,239,160,.8) 0 1px,transparent 2px),radial-gradient(circle at 61% 76%,rgba(255,246,187,.8) 0 1px,transparent 2px),linear-gradient(145deg,rgba(255,255,255,.44),transparent 48%,rgba(255,255,255,.23));animation:header-embers 2.8s ease-in-out infinite alternate;pointer-events:none}
+.app .header .burn svg{width:26px!important;height:26px!important;fill:#2A1513;filter:drop-shadow(0 1px 1px rgba(255,233,163,.9))}
+@keyframes header-fire{0%{transform:translate(-5%,4%) rotate(-12deg) scale(1)}50%{transform:translate(5%,-6%) rotate(9deg) scale(1.12)}100%{transform:translate(-2%,-10%) rotate(-5deg) scale(1.06)}}
+@keyframes header-embers{from{transform:translateY(4px);opacity:.55}to{transform:translateY(-7px);opacity:1}}
+@media(prefers-reduced-motion:reduce){.app .header .burn::before,.app .header .burn::after{animation:none}}
+.app .chat{padding-top:105px!important}
+.app .chat>.day{font-size:14px;color:var(--fg);margin:0 0 8px}
+.app .chat>.sys{background:transparent;padding:0;margin:0 auto 12px;color:var(--mut);font-size:12px}
+.chat-empty{flex:1;min-height:290px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:12px 22px 40px;color:var(--fg)}
+.chat-empty-art{width:148px;height:132px;position:relative;margin:0 auto 22px}
+.chat-empty-art::before{content:"";position:absolute;inset:11px 6px 7px;background:linear-gradient(145deg,#ECE7FB,#DED7F2);transform:rotate(-8deg);clip-path:polygon(0 14%,100% 14%,100% 88%,0 88%)}
+.chat-empty-art svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.chat-empty h2{font-size:24px;line-height:1.15;letter-spacing:-.035em;font-weight:720}
+.chat-empty p{max-width:310px;margin-top:8px;font-size:15px;line-height:1.35;color:var(--mut)}
 </style>
 </head>
 <body data-theme="light">
@@ -599,10 +633,10 @@ body>.toolbar,.hint,.stage::before{display:none!important}
 
               <header class="header">
                 <div class="hd-left">
-                  <button class="back" id="backBtn" aria-label="Tillbaka till chattar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg><span class="back-count">3</span></button>
+                  <button class="back" id="backBtn" aria-label="Tillbaka till chattar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
                   <button class="contact" id="contactBtn" aria-label="Öppna identitet och kontakter">
                     <span class="avatar" id="contactAvatar" aria-hidden="true">A</span>
-                    <span class="c-name"><span id="contactName">Alex</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M9 5l7 7-7 7"/></svg></span>
+                    <span class="c-name" id="contactName">Alex</span>
                   </button>
                 </div>
                 <div class="hd-right">
@@ -764,6 +798,7 @@ function row(from, html, animate = true) {
   const r = document.createElement('div');
   r.className = `row ${from}` + (lastFrom && lastFrom !== from ? ' gap' : '') + (animate ? ' enter' : '');
   r.innerHTML = html; lastFrom = from;
+  $('#chatEmpty')?.remove();
   chat.appendChild(r); scrollDown(animate);
   return r;
 }
@@ -1639,7 +1674,12 @@ window.rabbitNativeIdentityEvent = data => {
   const name = data.activeContactName || ('Ditt ID: ' + (data.myName || ''));
   window.rabbitBurnSeconds = Number(data.activeContactBurnSeconds || 0);
   $('#contactName').textContent = name;
-  $('#contactAvatar').textContent = (data.activeContactName || data.myName || '?').trim().charAt(0).toUpperCase();
+  const avatar = $('#contactAvatar');
+  avatar.textContent = (data.activeContactName || data.myName || '?').trim().charAt(0).toUpperCase();
+  avatar.style.backgroundImage = data.activeContactAvatar ? 'url("' + data.activeContactAvatar + '")' : '';
+  if (data.activeContactAvatar) avatar.textContent = '';
+  const emptyName = $('#emptyContactName');
+  if (emptyName) emptyName.textContent = data.activeContactName || 'kontakten';
 };
 window.webkit?.messageHandlers?.rabbitIdentity?.postMessage({ action: 'getIdentity' });
 $('#callBtn').addEventListener('click', () => { triggerRelaySync(); toast('Synkar E2EE-postbox…', I.shield); });
@@ -1676,7 +1716,7 @@ function seed() {
   timers.forEach(clearTimeout); timers = [];
   if (cur) closeSheet();
   chat.innerHTML = ''; notes = {}; lastFrom = null;
-  if (window.rabbitActiveContactID) { chat.insertAdjacentHTML('beforeend', '<div class="day"><b>Idag</b></div><div class="sys"><span>End-to-end-krypterad chatt · Rabbit Relay</span></div>'); return; }
+  if (window.rabbitActiveContactID) { chat.insertAdjacentHTML('beforeend', '<div class="day"><b>Idag</b></div><div class="sys"><span>Krypterad via Rabbit Relay</span></div><div class="chat-empty" id="chatEmpty"><div class="chat-empty-art"><svg viewBox="0 0 148 132" fill="none" aria-hidden="true"><path d="M13 29L76 74L136 19M13 29L20 112L136 98L136 19M20 112L55 70M136 98L96 63" stroke="#18171D" stroke-width="1.5"/><circle cx="119" cy="94" r="20" fill="#BEFF21"/><rect x="113" y="91" width="12" height="10" rx="1" stroke="#18171D" stroke-width="1.6"/><path d="M116 91v-4a3 3 0 0 1 6 0v4" stroke="#18171D" stroke-width="1.6"/></svg></div><h2>Ert första meddelande</h2><p>Skriv till <span id="emptyContactName"></span> nedan. Med låset kan du skapa en engångsanteckning.</p></div>'); return; }
   chat.insertAdjacentHTML('beforeend', `<div class="day"><b>Idag</b> 09:12</div><div class="sys">${I.shield}<span>Lokal chattdemo. Vanliga meddelanden skickas inte och är inte E2EE.</span></div>`);
   bubble('in', 'Hej! Har du fått nya builden?', false);
   bubble('out', 'Japp, testar den nu. Röstskyddet funkar riktigt bra.', false);
@@ -1823,3 +1863,4 @@ seed();
 </script>
 </body>
 </html>
+

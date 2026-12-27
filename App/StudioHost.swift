@@ -318,17 +318,28 @@ final class StudioBridge: ObservableObject {
         }
     }
 
+    private static let testAvatarDataURL: String = {
+        guard let image = UIImage(named: "mudvayne-test-avatar") else { return "" }
+        let thumbnail = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128)).image { _ in
+            image.draw(in: CGRect(x: 0, y: 0, width: 128, height: 128))
+        }
+        guard let data = thumbnail.jpegData(compressionQuality: 0.72) else { return "" }
+        return "data:image/jpeg;base64," + data.base64EncodedString()
+    }()
+
     func pushIdentityState() {
         // ETAPP 15: this runs on every contact change, which is also exactly when the noise gains or
         // loses somewhere to go.
         refreshCoverDestination()
+        let active = ContactStore.shared.activeContact
         let payload: [String: Any] = [
             "event": "identityState",
             "myName": IdentityManager.shared.displayName,
             "myFingerprint": IdentityManager.shared.ownFingerprint,
-            "activeContactID": ContactStore.shared.activeContact?.id ?? "",
-            "activeContactName": ContactStore.shared.activeContact?.name ?? "",
-            "activeContactVerified": ContactStore.shared.activeContact?.verified ?? false,
+            "activeContactID": active?.id ?? "",
+            "activeContactName": active?.name ?? "",
+            "activeContactVerified": active?.verified ?? false,
+            "activeContactAvatar": active?.isSelfTest == true ? Self.testAvatarDataURL : "",
             // ETAPP 14: the contact's own self-destruct time, or the profile's default when it has none.
             "activeContactBurnSeconds": Self.burnSeconds(for: ContactStore.shared.activeContact)
         ]
@@ -1149,7 +1160,7 @@ struct ChatsTabView: View {
                                     showChat = true
                                 } label: {
                                     HStack(spacing: 12) {
-                                        AvatarView(avatar: .builtIn(BuiltInAvatars.index(forID: contact.id)), initial: contact.name, side: 40)
+                                        AvatarView(avatar: .builtIn(BuiltInAvatars.index(forID: contact.id)), initial: contact.name, side: 40, testPortrait: contact.isSelfTest == true)
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text(contact.name).font(.headline).foregroundStyle(.primary)
                                             Text(contact.verified ? "Verifierad kontakt · E2EE" : "Overifierad · E2EE")
@@ -1319,7 +1330,7 @@ struct ChatsTabView: View {
     private func createSelfTestContact() {
         let demoPeer = IdentityManager(ephemeral: true)
         IdentityManager.selfTestPeer = demoPeer
-        demoPeer.updateDisplayName("Testkontakt (E2EE)")
+        demoPeer.updateDisplayName("Mudvayne")
         if let loop = RelayQueue.create(),
            case .success(let contact) = store.importContact(
                 from: demoPeer.inviteCode(inboxQueue: loop),
@@ -1409,7 +1420,7 @@ struct StudioChatScreen: View {
     /// Samma färg som sidans chattyta, --chat i index.html. Står här för att den ligger bakom en
     /// genomskinlig webbvy: varje avvikelse syns som en kant.
     static func surface(dark: Bool) -> Color {
-        dark ? Color(red: 0.024, green: 0.063, blue: 0.047) : Color(red: 0.933, green: 0.965, blue: 0.945)
+        dark ? Color(red: 0.024, green: 0.063, blue: 0.047) : Color(red: 0.98, green: 0.976, blue: 0.988)
     }
 
     var body: some View {
@@ -1490,5 +1501,6 @@ struct StudioChatScreen: View {
             }
     }
 }
+
 
 

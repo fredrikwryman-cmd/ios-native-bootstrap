@@ -12,6 +12,7 @@ struct AvatarView: View {
     /// Changes whenever the custom file is rewritten, so the image is re-read rather than cached.
     var generation: UInt64 = 0
     var showsOnlineDot = false
+    var testPortrait = false
 
     var body: some View {
         ZStack {
@@ -42,6 +43,9 @@ struct AvatarView: View {
 
     @ViewBuilder
     private var content: some View {
+        if testPortrait, let image = UIImage(named: "mudvayne-test-avatar") {
+            Image(uiImage: image).resizable().scaledToFill()
+        } else {
         switch avatar {
         case .custom:
             if let url = ProfileStore.shared.customAvatarURL,
@@ -58,6 +62,7 @@ struct AvatarView: View {
                 placeholder(hue: BuiltInAvatars.hue(index))
             }
         }
+        }
     }
 
     private func placeholder(hue: Double) -> some View {
@@ -71,3 +76,4 @@ struct AvatarView: View {
         }
     }
 }
+

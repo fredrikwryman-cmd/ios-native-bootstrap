@@ -63,7 +63,17 @@ final class ContactStore: ObservableObject {
 
     init(ephemeral: Bool = false, ratchetStorage: RatchetStorage? = nil) {
         self.ratchetStorage = ratchetStorage ?? (ephemeral ? InMemoryRatchetStorage() : KeychainRatchetStorage.shared)
-        if !ephemeral { load(); loadPendingInvite(); selectedContactID = contacts.first?.id }
+        if !ephemeral {
+            load()
+            // Keep the existing local test pairing while updating its visible demo identity.
+            let oldTestContacts = contacts.indices.filter {
+                contacts[$0].isSelfTest == true && contacts[$0].name.hasPrefix("Testkontakt")
+            }
+            for index in oldTestContacts { contacts[index].name = "Mudvayne" }
+            if !oldTestContacts.isEmpty { save() }
+            loadPendingInvite()
+            selectedContactID = contacts.first?.id
+        }
     }
 
     /// Contacts that predate Etapp 10 and cannot send or receive until they are paired again.
@@ -313,3 +323,4 @@ final class ContactStore: ObservableObject {
         }
     }
 }
+

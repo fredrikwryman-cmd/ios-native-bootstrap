@@ -38,7 +38,7 @@ struct ContactCardView: View {
             Section {
                 HStack(spacing: 14) {
                     AvatarView(avatar: .builtIn(BuiltInAvatars.index(forID: contact.id)),
-                               initial: contact.name, side: 56)
+                               initial: contact.name, side: 56, testPortrait: contact.isSelfTest == true)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(contact.name).font(.headline)
                         Label(contact.verified ? "Verifierad · E2EE" : "Overifierad · E2EE",
@@ -136,3 +136,4 @@ struct ContactCardView: View {
         return UIImage(cgImage: cgImage)
     }
 }
+
