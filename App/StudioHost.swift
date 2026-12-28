@@ -942,6 +942,7 @@ struct StudioReaderRoute: Identifiable {
 struct StudioRoot: View {
     enum Tab: Hashable { case chats, notes, identity, settings }
     @State private var selectedTab: Tab = .chats
+    @State private var chatIsOpen = false
     @StateObject private var bridge = StudioBridge()
     @StateObject private var dropInbox = DropInboxModel()
     @ObservedObject private var store = ContactStore.shared
@@ -1000,25 +1001,27 @@ struct StudioRoot: View {
 
     private var tabs: some View {
         TabView(selection: $selectedTab) {
-            ChatsTabView(bridge: bridge, store: store, selectedTab: $selectedTab).tabItem { Label("Chattar", systemImage: "bubble.left.and.bubble.right") }.tag(Tab.chats)
+            ChatsTabView(bridge: bridge, store: store, selectedTab: $selectedTab, chatIsOpen: $chatIsOpen).tabItem { Label("Chattar", systemImage: "bubble.left.and.bubble.right") }.tag(Tab.chats)
             NotesTabView(inbox: dropInbox).tabItem { Label("Anteckningar", systemImage: "lock.doc") }.tag(Tab.notes)
             IdentitySheetView(identity: .shared, store: store, embedded: true).tabItem { Label("Identitet", systemImage: "person.badge.key") }.tag(Tab.identity)
             SettingsView(bridge: bridge).tabItem { Label("Inställningar", systemImage: "gearshape") }.tag(Tab.settings)
         }
         .toolbar(.hidden, for: .tabBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            HStack(spacing: 2) {
-                footerButton(.chats, title: "Chattar", icon: "bubble.left")
-                footerButton(.notes, title: "Anteckningar", icon: "doc.text")
-                footerButton(.identity, title: "Identitet", icon: "person.text.rectangle")
-                footerButton(.settings, title: "Inställningar", icon: "slider.horizontal.3")
+            if !chatIsOpen {
+                HStack(spacing: 2) {
+                    footerButton(.chats, title: "Chattar", icon: "bubble.left")
+                    footerButton(.notes, title: "Anteckningar", icon: "doc.text")
+                    footerButton(.identity, title: "Identitet", icon: "person.text.rectangle")
+                    footerButton(.settings, title: "Inställningar", icon: "slider.horizontal.3")
+                }
+                .padding(4)
+                .background(.white, in: Capsule())
+                .overlay(Capsule().stroke(Color.black.opacity(0.13), lineWidth: 1))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 4)
+                .background(Color(red: 0.98, green: 0.97, blue: 0.99).opacity(0.98))
             }
-            .padding(4)
-            .background(.white, in: Capsule())
-            .overlay(Capsule().stroke(Color.black.opacity(0.13), lineWidth: 1))
-            .padding(.horizontal, 12)
-            .padding(.bottom, 4)
-            .background(Color(red: 0.98, green: 0.97, blue: 0.99).opacity(0.98))
         }
     }
 
@@ -1169,6 +1172,7 @@ struct ChatsTabView: View {
     @ObservedObject var bridge: StudioBridge
     @ObservedObject var store: ContactStore
     @Binding var selectedTab: StudioRoot.Tab
+    @Binding var chatIsOpen: Bool
     @State private var activeChatContact: TrustedContact?
     @State private var showChat = false
 
@@ -1241,6 +1245,7 @@ struct ChatsTabView: View {
                     StudioChatScreen(bridge: bridge, contact: contact, onClose: { showChat = false })
                 }
             }
+            .onChange(of: showChat) { _, isOpen in chatIsOpen = isOpen }
         }
     }
 
@@ -1533,6 +1538,7 @@ struct StudioChatScreen: View {
             }
     }
 }
+
 
 
 

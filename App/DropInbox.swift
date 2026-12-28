@@ -68,6 +68,7 @@ final class DropInboxModel: ObservableObject {
     @Published private(set) var drops: [ReceivedDrop] = []
     @Published private(set) var status: String?
     @Published private(set) var busy = false
+    @Published private(set) var lastRefreshFailed = false
 
     private let client: RelayClient
     private let profiles: ProfileStore
@@ -80,6 +81,7 @@ final class DropInboxModel: ObservableObject {
     func refresh() async {
         guard !busy else { return }
         guard let queue = profiles.dropQueue else {
+            lastRefreshFailed = true
             status = "Drop-koden är ogiltig. Skapa en ny kod."
             return
         }
@@ -96,8 +98,10 @@ final class DropInboxModel: ObservableObject {
                                           receivedAt: Date(timeIntervalSince1970: envelope.createdAt)), at: 0)
                 added += 1
             }
+            lastRefreshFailed = false
             status = added == 0 ? "Inget nytt i inkorgen." : "Hämtade \(added) ny(a) anteckning(ar)."
         } catch {
+            lastRefreshFailed = true
             status = (error as? LocalizedError)?.errorDescription ?? "Hämtningen misslyckades."
         }
     }
@@ -110,5 +114,7 @@ final class DropInboxModel: ObservableObject {
     func purge() {
         drops.removeAll()
         status = nil
+        lastRefreshFailed = false
     }
 }
+

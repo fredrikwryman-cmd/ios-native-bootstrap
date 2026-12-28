@@ -139,6 +139,7 @@ struct NotePreviewCard: View {
 struct NotesTabView: View {
     @ObservedObject var inbox: DropInboxModel
     @ObservedObject private var profiles: ProfileStore = .shared
+    @State private var receiving = true
     @State private var showDropCode = false
     @State private var copiedCode = false
     @State private var draft = ""
@@ -163,12 +164,204 @@ struct NotesTabView: View {
         NoteLinkPolicy.readerURL(incomingLink.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    private let ink = Color(red: 0.10, green: 0.09, blue: 0.13)
+    private let canvas = Color(red: 0.98, green: 0.97, blue: 0.99)
+    private let lime = Color(red: 0.74, green: 0.99, blue: 0.09)
+
     var body: some View {
         NavigationStack {
-            Form {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Label("RABBITNOTES", systemImage: "hare")
+                        .font(.system(size: 19, weight: .black, design: .rounded))
+                        .foregroundStyle(ink)
+                    Spacer()
+                    BurnButton()
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 20)
+                .padding(.bottom, 25)
+
+                Text("ANTECKNINGAR")
+                    .font(.system(size: 38, weight: .black, design: .rounded))
+                    .foregroundStyle(ink)
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 20)
+
+                HStack(spacing: 0) {
+                    modeButton("Skriv", selected: !receiving) { receiving = false }
+                    modeButton("Ta emot", selected: receiving) { receiving = true }
+                }
+                .padding(4)
+                .background(Color(red: 0.91, green: 0.90, blue: 0.93), in: RoundedRectangle(cornerRadius: 16))
+                .padding(.horizontal, 18)
+                .padding(.bottom, 15)
+
+                if receiving { receivePage } else { writePage }
+            }
+            .background(canvas.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .task { await inbox.refresh() }
+            .onChange(of: protectedNote) { _, enabled in if !enabled { password = "" } }
+            .sheet(item: $readerURL) { url in
+                NativeNoteReader(url: url) { outcome in
+                    switch outcome {
+                    case .opened: statusMessage = "Anteckningen öppnades och har raderats från servern."
+                    case .unavailable: statusMessage = "Anteckningen är redan öppnad, återkallad eller utgången."
+                    case .uncertain: statusMessage = "Öppningen kunde inte bekräftas."
+                    }
+                }
+            }
+        }
+    }
+
+    private func modeButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 16, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? ink : Color.secondary)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(selected ? Color.white : .clear, in: RoundedRectangle(cornerRadius: 12))
+                .contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var receivePage: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionHeading("DIN DROP-KOD")
+                    VStack(alignment: .leading, spacing: 13) {
+                        HStack {
+                            Text(showDropCode ? DropCode.grouped(profiles.profile.dropCode) : "••••  ••••  ••••  ••••")
+                                .font(.system(size: 17, weight: .semibold, design: .monospaced))
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                                .textSelection(showDropCode ? .enabled : .disabled)
+                            Spacer(minLength: 8)
+                            Button { showDropCode.toggle() } label: {
+                                Image(systemName: showDropCode ? "eye.slash" : "eye")
+                                    .font(.system(size: 20))
+                            }
+                            .accessibilityLabel(showDropCode ? "Dölj drop-kod" : "Visa drop-kod")
+                        }
+                        Text("Dela bara med mottagaren.")
+                            .font(.system(size: 14)).foregroundStyle(.secondary)
+                        Divider()
+                        HStack {
+                            Button {
+                                UIPasteboard.general.string = DropCode.grouped(profiles.profile.dropCode)
+                                copiedCode = true
+                            } label: { Label("Kopiera", systemImage: "doc.on.doc") }
+                            Spacer()
+                            Button {
+                                profiles.rollDropCode()
+                                inbox.purge()
+                                copiedCode = false
+                                showDropCode = false
+                            } label: { Label("Ny kod", systemImage: "arrow.counterclockwise") }
+                        }
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(ink)
+                        if copiedCode {
+                            Text("Drop-koden är kopierad.").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(red: 0.91, green: 0.89, blue: 0.96), in: RoundedRectangle(cornerRadius: 20))
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionHeading("MOTTAGNA ANTECKNINGAR")
+                    VStack(alignment: .leading, spacing: 17) {
+                        if inbox.drops.isEmpty {
+                            Label("Inga mottagna anteckningar", systemImage: "tray")
+                                .font(.system(size: 17, weight: .medium))
+                                .foregroundStyle(ink)
+                        } else {
+                            ForEach(inbox.drops) { drop in
+                                VStack(alignment: .leading, spacing: 7) {
+                                    Text(drop.text).textSelection(.enabled)
+                                    HStack {
+                                        Text(drop.receivedAt.formatted(date: .omitted, time: .shortened))
+                                            .font(.caption).foregroundStyle(.secondary)
+                                        Spacer()
+                                        Button("Radera", role: .destructive) { inbox.forget(drop) }
+                                    }
+                                }
+                                Divider()
+                            }
+                        }
+                        if let status = inbox.status, inbox.lastRefreshFailed {
+                            Text(status)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(Color(red: 0.66, green: 0.18, blue: 0.31))
+                        }
+                        Button { Task { await inbox.refresh() } } label: {
+                            HStack {
+                                Label("Hämta igen", systemImage: "arrow.counterclockwise")
+                                if inbox.busy { ProgressView().tint(.white) }
+                            }
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 23).padding(.vertical, 13)
+                            .background(ink, in: Capsule())
+                        }
+                        .disabled(inbox.busy)
+                        Text("Sparas i minnet tills appen stängs eller låses.")
+                            .font(.system(size: 13)).foregroundStyle(.secondary)
+                    }
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(ink.opacity(0.13)))
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionHeading("ÖPPNA VIA LÄNK")
+                    HStack(spacing: 11) {
+                        Image(systemName: "link")
+                        TextField("Klistra in din rabbitnotes.se-länk", text: $incomingLink)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    .font(.system(size: 15))
+                    .padding(17)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 18))
+                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(ink.opacity(0.13)))
+
+                    Button {
+                        if let url = parsedIncomingURL { incomingLink = ""; readerURL = url }
+                    } label: {
+                        Label("Öppna anteckning", systemImage: "lock.open")
+                            .font(.system(size: 16, weight: .medium))
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(parsedIncomingURL == nil ? Color.secondary : ink)
+                    .background(parsedIncomingURL == nil ? Color(red: 0.90, green: 0.89, blue: 0.91) : lime, in: Capsule())
+                    .disabled(parsedIncomingURL == nil)
+                }
+                if let statusMessage {
+                    Text(statusMessage).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+            .padding(.bottom, 24)
+        }
+    }
+
+    private func sectionHeading(_ title: String) -> some View {
+        Text(title).font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
+    }
+
+    private var writePage: some View {
+        Form {
                 Section("Skapa engångsanteckning") {
                     if let ready = readyNote {
-                        Label("Krypterad engC�ngslänk redo", systemImage: "checkmark.shield.fill").foregroundStyle(.green)
+                        Label("Krypterad engångslänk redo", systemImage: "checkmark.shield.fill").foregroundStyle(.green)
                         Text(ready.readURL.absoluteString).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                         Text("Giltig till \(ready.expiresAt.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)
                         HStack(spacing: 12) {
@@ -186,74 +379,9 @@ struct NotesTabView: View {
                         if uncertainCreate { Button("Bekrafta nytt försök") { uncertainCreate = false; statusMessage = nil }.disabled(creating) } else { Button { createNote() } label: { Label("Skapa engångslänk", systemImage: "lock.fill").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).tint(.green).disabled(!canEncrypt) }
                     }
                 }
-                Section {
-                    HStack {
-                        Text(showDropCode ? DropCode.grouped(profiles.profile.dropCode) : "···· ···· ···· ····")
-                            .font(.system(.body, design: .monospaced))
-                            .textSelection(.enabled)
-                        Spacer()
-                        Button { showDropCode.toggle() } label: {
-                            Image(systemName: showDropCode ? "eye.slash" : "eye")
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(showDropCode ? "Dölj drop-kod" : "Visa drop-kod")
-                    }
-                    HStack(spacing: 12) {
-                        Button { UIPasteboard.general.string = DropCode.grouped(profiles.profile.dropCode); copiedCode = true } label: {
-                            Label("Kopiera", systemImage: "doc.on.doc").frame(maxWidth: .infinity)
-                        }.buttonStyle(.bordered)
-                        Button { profiles.rollDropCode(); inbox.purge(); copiedCode = false; showDropCode = true } label: {
-                            Label("Ny kod", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
-                        }.buttonStyle(.bordered)
-                    }
-                    if copiedCode { Text("Drop-koden är kopierad.").font(.caption).foregroundStyle(.green) }
-                } header: {
-                    Text("Din drop-kod")
-                } footer: {
-                    Text("Skriv in koden på rabbitnotes.se. Den innehåller både kö och nyckel, så dela den bara med mottagaren. En ny kod gör den gamla obrukbar.")
-                }
-
-                Section {
-                    if inbox.drops.isEmpty {
-                        Text("Inga mottagna anteckningar.").font(.footnote).foregroundStyle(.secondary)
-                    } else {
-                        ForEach(inbox.drops) { drop in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(drop.text).font(.body).textSelection(.enabled)
-                                HStack {
-                                    Text(drop.receivedAt.formatted(date: .omitted, time: .shortened))
-                                        .font(.caption2).foregroundStyle(.secondary)
-                                    Spacer()
-                                    Button("Radera", role: .destructive) { inbox.forget(drop) }.font(.caption)
-                                }
-                            }.padding(.vertical, 2)
-                        }
-                    }
-                    Button { Task { await inbox.refresh() } } label: {
-                        HStack {
-                            Label("Hämta nya", systemImage: "tray.and.arrow.down").frame(maxWidth: .infinity)
-                            if inbox.busy { ProgressView() }
-                        }
-                    }.buttonStyle(.bordered).disabled(inbox.busy)
-                    if let status = inbox.status { Text(status).font(.caption).foregroundStyle(.secondary) }
-                } header: {
-                    Text("Mottagna anteckningar")
-                } footer: {
-                    Text("Mottagna anteckningar ligger bara i minnet. De försvinner när appen stängs, låses eller brinner.")
-                }
-
-                Section("Öppna mottagen engångsanteckning") {
-                    TextField("Klistra in https://rabbitnotes.se...", text: $incomingLink).font(.system(.footnote, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    Button { if let url = parsedIncomingURL { incomingLink = ""; readerURL = url } } label: { Label("Öppna anteckning", systemImage: "lock.open").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).disabled(parsedIncomingURL == nil)
-                }
-                if let statusMessage { Section { Text(statusMessage).font(.footnote).foregroundStyle(.secondary) } }
+            if let statusMessage {
+                Section { Text(statusMessage).font(.footnote).foregroundStyle(.secondary) }
             }
-            .navigationTitle("Anteckningar").autocorrectionDisabled(false)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarLeading) { BurnButton() } }
-            .task { await inbox.refresh() }
-            .onChange(of: protectedNote) { _, enabled in if !enabled { password = "" } }
-            .sheet(item: $readerURL) { url in NativeNoteReader(url: url) { outcome in switch outcome { case .opened: statusMessage = "Anteckningen öppnades och har raderas från servern."; case .unavailable: statusMessage = "Anteckningen är redan öppnad, återkallad eller utgången."; case .uncertain: statusMessage = "Öppningen kunde inte bekräftas." } } }
         }
     }
 
@@ -284,3 +412,4 @@ struct NotesTabView: View {
 }
 
 extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
+
