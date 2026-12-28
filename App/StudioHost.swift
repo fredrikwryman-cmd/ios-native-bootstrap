@@ -1009,44 +1009,75 @@ struct StudioRoot: View {
         .toolbar(.hidden, for: .tabBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !chatIsOpen {
-                HStack(spacing: 2) {
+                HStack(spacing: 0) {
                     footerButton(.chats, title: "Chattar", icon: "bubble.left")
                     footerButton(.notes, title: "Anteckningar", icon: "doc.text")
+                    FooterAnimatedBurn()
+                        .frame(maxWidth: .infinity)
+                        .zIndex(5)
                     footerButton(.identity, title: "Identitet", icon: "person.text.rectangle")
                     footerButton(.settings, title: "Inställningar", icon: "slider.horizontal.3")
                 }
-                .padding(4)
-                .background(.white, in: Capsule())
-                .overlay(Capsule().stroke(Color.black.opacity(0.13), lineWidth: 1))
-                .overlay(alignment: .top) {
-                    BurnButton()
-                        .frame(width: 56, height: 60)
-                        .offset(y: -18)
-                        .zIndex(10)
-                }
+                .frame(height: 78)
+                .padding(.horizontal, 8)
+                .background(Color.white, in: Capsule())
+                .overlay(Capsule().stroke(Color.black.opacity(0.09), lineWidth: 1))
+                .shadow(color: .black.opacity(0.13), radius: 16, y: 10)
                 .padding(.horizontal, 12)
-                .padding(.bottom, 4)
-                .background(Color(red: 0.98, green: 0.97, blue: 0.99).opacity(0.98))
+                .padding(.top, 22)
+                .padding(.bottom, 6)
+                .background(Color(red: 0.98, green: 0.97, blue: 0.99))
             }
         }
     }
 
     private func footerButton(_ tab: Tab, title: String, icon: String) -> some View {
         Button { selectedTab = tab } label: {
-            VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 18, weight: .medium))
-                Text(title).font(.system(size: 10, weight: selectedTab == tab ? .semibold : .regular))
-                    .lineLimit(1).minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(selectedTab == tab ? Color(red: 0.10, green: 0.09, blue: 0.13) : Color.gray)
-            .frame(maxWidth: .infinity, minHeight: 50)
-            .background(selectedTab == tab ? Color(red: 0.94, green: 0.98, blue: 0.83) : .clear, in: Capsule())
-            .contentShape(Capsule())
+            Image(systemName: icon)
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(selectedTab == tab ? Color.black : Color(red: 0.55, green: 0.55, blue: 0.59))
+                .frame(width: 56, height: 56)
+                .background(selectedTab == tab ? Color(red: 0.74, green: 0.99, blue: 0.09) : Color(red: 0.94, green: 0.94, blue: 0.95), in: Circle())
+                .frame(maxWidth: .infinity, minHeight: 72)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
     }
+
+private struct FooterAnimatedBurn: View {
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 5) / 5 * Double.pi * 2
+            let pulse = (sin(phase) + 1) / 2
+            ZStack {
+                Circle()
+                    .fill(Color.orange.opacity(0.18 + 0.14 * pulse))
+                    .frame(width: CGFloat(94 + 9 * pulse), height: CGFloat(94 + 9 * pulse))
+                    .blur(radius: 14)
+                Circle()
+                    .fill(LinearGradient(colors: [Color(red: 1, green: 0.37 + 0.11 * pulse, blue: 0.02), Color(red: 1, green: 0.58, blue: 0.12)], startPoint: .top, endPoint: .bottom))
+                    .frame(width: 76, height: 76)
+                // The original burn control owns the tap/hold logic and accessibility.
+                BurnButton()
+                    .scaleEffect(1.42)
+                    .frame(width: 58, height: 58)
+                ForEach(0..<3, id: \.self) { index in
+                    Circle()
+                        .fill(index == 1 ? Color.yellow : Color.orange)
+                        .frame(width: index == 1 ? 3 : 2.5, height: index == 1 ? 3 : 2.5)
+                        .offset(x: CGFloat(index - 1) * 17 + CGFloat(sin(phase + Double(index))) * 4,
+                                y: -38 - CGFloat((phase / (2 * Double.pi) + Double(index) / 3).truncatingRemainder(dividingBy: 1)) * 23)
+                        .opacity(0.25 + 0.7 * (1 - (phase / (2 * Double.pi) + Double(index) / 3).truncatingRemainder(dividingBy: 1)))
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(width: 90, height: 100)
+            .offset(y: -20)
+        }
+    }
+}
 
     /// Registered once per launch. The lock and the burn own what happens; the root only says which
     /// parts of the app have something to empty.
