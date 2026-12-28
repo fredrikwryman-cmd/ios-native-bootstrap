@@ -1007,7 +1007,7 @@ struct StudioRoot: View {
             SettingsView(bridge: bridge).tabItem { Label("Inställningar", systemImage: "gearshape") }.tag(Tab.settings)
         }
         .toolbar(.hidden, for: .tabBar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .overlay(alignment: .bottom) {
             if !chatIsOpen {
                 HStack(spacing: 0) {
                     footerButton(.chats, title: "Chattar", icon: "bubble.left")
@@ -1027,7 +1027,6 @@ struct StudioRoot: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 40)
                 .padding(.bottom, 6)
-                .background(Color(red: 0.98, green: 0.97, blue: 0.99))
             }
         }
     }
@@ -1089,12 +1088,16 @@ private struct FooterAnimatedBurn: View {
             FooterAnchoredFlame()
                 .frame(width: 55, height: 67)
                 .allowsHitTesting(false)
-            // Invisible existing button retains the original press logic.
-            BurnButton()
-                .scaleEffect(1.85)
-                .opacity(0.001)
         }
         .frame(width: 82, height: 82)
+        .contentShape(Circle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in BurnController.shared.beginHold() }
+                .onEnded { _ in BurnController.shared.endHold() }
+        )
+        .accessibilityLabel("BURN")
+        .accessibilityHint("Tryck kort för att låsa appen. Håll inne fem sekunder för att radera allt.")
         .offset(y: -39)
     }
 }
@@ -1441,21 +1444,11 @@ struct ChatsTabView: View {
                 }
                 .padding(.top, compact ? 3 : 5)
 
-                HStack(spacing: 0) {
-                    firstContactTab("Chattar", icon: "bubble.left.and.bubble.right", tab: .chats)
-                    firstContactTab("Anteckningar", icon: "doc.text", tab: .notes)
-                    firstContactTab("Identitet", icon: "person.text.rectangle", tab: .identity)
-                    firstContactTab("Inställningar", icon: "slider.horizontal.3", tab: .settings)
-                }
-                .padding(4)
-                .background(.white, in: Capsule())
-                .overlay(Capsule().stroke(ink.opacity(0.13), lineWidth: 1))
-                .padding(.top, compact ? 5 : 8)
             }
             .padding(.horizontal, 22)
             .padding(.top, compact ? 2 : 8)
             .padding(.bottom, 4)
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+            .frame(width: geometry.size.width, height: max(0, geometry.size.height - 108), alignment: .top)
             .background(paper.ignoresSafeArea())
             .toolbar(.hidden, for: .tabBar)
             .preferredColorScheme(.light)
