@@ -1020,11 +1020,12 @@ struct StudioRoot: View {
                 }
                 .frame(height: 78)
                 .padding(.horizontal, 8)
-                .background(Color.white, in: Capsule())
-                .overlay(Capsule().stroke(Color.black.opacity(0.09), lineWidth: 1))
-                .shadow(color: .black.opacity(0.13), radius: 16, y: 10)
+                .background(FooterBowlShape().fill(Color.white)
+                    .shadow(color: .black.opacity(0.13), radius: 16, y: 10))
+                .overlay(FooterBowlShape().stroke(Color.black.opacity(0.09), lineWidth: 1)
+                    .allowsHitTesting(false))
                 .padding(.horizontal, 12)
-                .padding(.top, 22)
+                .padding(.top, 40)
                 .padding(.bottom, 6)
                 .background(Color(red: 0.98, green: 0.97, blue: 0.99))
             }
@@ -1045,6 +1046,33 @@ struct StudioRoot: View {
         .accessibilityLabel(title)
         .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
     }
+
+/// Rounded pill with a smooth central bowl for the existing burn control.
+private struct FooterBowlShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let r = rect.height / 2
+        let mid = rect.midX
+        let shoulder = min(60.0, rect.width * 0.17)
+        let depth = min(44.0, rect.height * 0.56)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + r, y: rect.minY))
+        path.addLine(to: CGPoint(x: mid - shoulder, y: rect.minY))
+        path.addCurve(to: CGPoint(x: mid, y: rect.minY + depth),
+                      control1: CGPoint(x: mid - shoulder * 0.52, y: rect.minY),
+                      control2: CGPoint(x: mid - shoulder * 0.65, y: rect.minY + depth))
+        path.addCurve(to: CGPoint(x: mid + shoulder, y: rect.minY),
+                      control1: CGPoint(x: mid + shoulder * 0.65, y: rect.minY + depth),
+                      control2: CGPoint(x: mid + shoulder * 0.52, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        path.addArc(center: CGPoint(x: rect.maxX - r, y: rect.midY), radius: r,
+                    startAngle: .degrees(-90), endAngle: .degrees(90), clockwise: false)
+        path.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
+        path.addArc(center: CGPoint(x: rect.minX + r, y: rect.midY), radius: r,
+                    startAngle: .degrees(90), endAngle: .degrees(270), clockwise: false)
+        path.closeSubpath()
+        return path
+    }
+}
 
 private struct FooterAnimatedBurn: View {
     var body: some View {
@@ -1067,7 +1095,7 @@ private struct FooterAnimatedBurn: View {
                 .opacity(0.001)
         }
         .frame(width: 82, height: 82)
-        .offset(y: -7)
+        .offset(y: -39)
     }
 }
 
