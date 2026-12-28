@@ -237,7 +237,7 @@ struct NotesTabView: View {
                             Text(showDropCode ? DropCode.grouped(profiles.profile.dropCode) : "••••  ••••  ••••  ••••")
                                 .font(.system(size: 17, weight: .semibold, design: .monospaced))
                                 .lineLimit(1).minimumScaleFactor(0.7)
-                                .textSelection(showDropCode ? .enabled : .disabled)
+                                
                             Spacer(minLength: 8)
                             Button { showDropCode.toggle() } label: {
                                 Image(systemName: showDropCode ? "eye.slash" : "eye")
