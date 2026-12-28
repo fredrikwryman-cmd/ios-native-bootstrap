@@ -93,7 +93,7 @@ struct OnboardingView: View {
 
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     if duress {
-                        AnimatedFlameView().frame(width: 44.2, height: 52)
+                        AnimatedFlameView().frame(width: 88.4, height: 104)
                             .accessibilityHidden(true)
                     }
                     Text(duress ? "Burn Pin" : "Pinmönster")

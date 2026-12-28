@@ -1018,6 +1018,12 @@ struct StudioRoot: View {
                 .padding(4)
                 .background(.white, in: Capsule())
                 .overlay(Capsule().stroke(Color.black.opacity(0.13), lineWidth: 1))
+                .overlay(alignment: .top) {
+                    BurnButton()
+                        .frame(width: 56, height: 60)
+                        .offset(y: -18)
+                        .zIndex(10)
+                }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 4)
                 .background(Color(red: 0.98, green: 0.97, blue: 0.99).opacity(0.98))
@@ -1233,12 +1239,8 @@ struct ChatsTabView: View {
             .toolbar(store.contacts.isEmpty ? .hidden : .visible, for: .navigationBar)
             .toolbar {
                 if !store.contacts.isEmpty {
-                    ToolbarItem(placement: .topBarLeading) { BurnButton() }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { bridge.showIdentitySheet = true } label: {
-                            Label("Lägg till kontakt", systemImage: "plus")
-                        }
-                    }
+                    ToolbarItem(placement: .topBarLeading) { Button { bridge.showIdentitySheet = true } label: { Label("Lägg till kontakt", systemImage: "plus") } }
+
                 }
             }
             .navigationDestination(isPresented: $showChat) {
@@ -1276,8 +1278,7 @@ struct ChatsTabView: View {
                             .background(lime, in: Circle())
                     }
                     .accessibilityLabel("Lägg till kontakt")
-                    BurnButton()
-                        .frame(width: 44, height: 44)
+
                 }
                 .foregroundStyle(ink)
 

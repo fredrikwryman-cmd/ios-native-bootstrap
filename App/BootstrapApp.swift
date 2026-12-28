@@ -176,7 +176,6 @@ struct NotesTabView: View {
                         .font(.system(size: 19, weight: .black, design: .rounded))
                         .foregroundStyle(ink)
                     Spacer()
-                    BurnButton()
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 20)
