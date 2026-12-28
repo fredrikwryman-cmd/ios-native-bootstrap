@@ -265,9 +265,7 @@ struct BurnButton: View {
     var body: some View {
         ZStack {
             Circle().fill(Color.red.opacity(controller.isHolding ? 0.28 : 0.14))
-            Image(systemName: "flame.fill")
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(.red)
+            AnimatedFlameView().frame(width: 28, height: 32)
         }
         .frame(width: 36, height: 36)
         .scaleEffect(controller.isHolding ? 0.92 : 1)
@@ -386,5 +384,70 @@ struct BurnCountdownOverlay: View {
                                 ? "Allt raderat."
                                 : "Raderar allt om \(controller.secondsLeft) sekunder. Släpp för att avbryta.")
         }
+    }
+}
+
+// Visual-only animation. The existing BurnButton owns all press handling.
+struct AnimatedFlameView: View {
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 5) / 5 * 2 * Double.pi
+            let a = sin(phase)
+            let b = cos(2 * phase)
+            let shift = (sin(phase) + 1) / 2
+            ZStack {
+                AnimatedFlameBody(a: a, b: b)
+                    .fill(LinearGradient(colors: [Color(red: 0.85 + 0.10 * shift, green: 0.22 + 0.14 * shift, blue: 0.12), Color(red: 1, green: 0.37 + 0.18 * shift, blue: 0.14)], startPoint: .bottom, endPoint: .top))
+                AnimatedFlameBody(a: a, b: b).stroke(Color(red: 0.54, green: 0.14, blue: 0.03), lineWidth: 3)
+                AnimatedFlameCore(a: a, b: b).fill(LinearGradient(colors: [.orange.opacity(0.8), .yellow.opacity(0.65)], startPoint: .bottom, endPoint: .top)).blur(radius: 0.5)
+                AnimatedFlameGlow(a: a).stroke(Color(red: 1, green: 0.72 + 0.15 * shift, blue: 0.23), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                AnimatedFlameMotion(a: a, b: b).stroke(Color(red: 0.72, green: 0.20, blue: 0.05), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+private struct AnimatedFlameBody: Shape {
+    let a: Double; let b: Double
+    func path(in r: CGRect) -> Path {
+        let w = r.width, h = r.height
+        var p = Path()
+        p.move(to: CGPoint(x: w * 0.5, y: h * 0.9))
+        p.addCurve(to: CGPoint(x: w * (0.28 - 0.025*b), y: h * (0.24 + 0.02*a)), control1: CGPoint(x: w*0.16,y:h*0.88), control2: CGPoint(x:w*0.14,y:h*0.48))
+        p.addQuadCurve(to: CGPoint(x:w*0.39,y:h*0.33), control: CGPoint(x:w*0.35,y:h*0.25))
+        p.addQuadCurve(to: CGPoint(x:w*(0.46+0.045*a),y:h*(0.08+0.025*b)), control: CGPoint(x:w*0.46,y:h*0.20))
+        p.addCurve(to: CGPoint(x:w*0.65,y:h*0.49), control1: CGPoint(x:w*0.64,y:h*0.14), control2: CGPoint(x:w*0.62,y:h*0.40))
+        p.addQuadCurve(to: CGPoint(x:w*(0.76+0.03*a),y:h*(0.36-0.025*b)), control: CGPoint(x:w*0.69,y:h*0.37))
+        p.addCurve(to: CGPoint(x:w*0.5,y:h*0.9), control1: CGPoint(x:w*0.88,y:h*0.54), control2: CGPoint(x:w*0.84,y:h*0.88))
+        p.closeSubpath(); return p
+    }
+}
+private struct AnimatedFlameCore: Shape {
+    let a: Double; let b: Double
+    func path(in r: CGRect) -> Path {
+        let w=r.width, h=r.height
+        var p=Path(); p.move(to: CGPoint(x:w*0.5,y:h*0.82))
+        p.addCurve(to: CGPoint(x:w*(0.49-0.035*a),y:h*(0.34+0.03*b)),control1:CGPoint(x:w*0.28,y:h*0.8),control2:CGPoint(x:w*0.32,y:h*0.5))
+        p.addCurve(to: CGPoint(x:w*0.5,y:h*0.82),control1:CGPoint(x:w*0.66,y:h*0.48),control2:CGPoint(x:w*0.72,y:h*0.8))
+        p.closeSubpath(); return p
+    }
+}
+private struct AnimatedFlameGlow: Shape {
+    let a: Double
+    func path(in r: CGRect) -> Path {
+        let w=r.width,h=r.height,y=h*(0.76+0.008*a)
+        var p=Path();p.move(to:CGPoint(x:w*0.35,y:y))
+        p.addQuadCurve(to:CGPoint(x:w*0.66,y:y-h*0.01),control:CGPoint(x:w*0.5,y:y+h*0.05));return p
+    }
+}
+private struct AnimatedFlameMotion: Shape {
+    let a: Double;let b: Double
+    func path(in r: CGRect) -> Path {
+        let w=r.width,h=r.height
+        var p=Path();let l=h*0.02*a,rr=h*0.02*b
+        p.move(to:CGPoint(x:w*0.14,y:h*0.5+l))
+        p.addQuadCurve(to:CGPoint(x:w*0.17,y:h*0.74+l),control:CGPoint(x:w*0.11,y:h*0.62+l))
+        p.move(to:CGPoint(x:w*0.66,y:h*0.21-rr))
+        p.addQuadCurve(to:CGPoint(x:w*0.70,y:h*0.33-rr),control:CGPoint(x:w*0.69,y:h*0.27-rr));return p
     }
 }
