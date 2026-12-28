@@ -1049,25 +1049,25 @@ struct StudioRoot: View {
 private struct FooterAnimatedBurn: View {
     var body: some View {
         ZStack {
+            // Compact saturated orange disc, only slightly wider than the flame.
             Circle()
-                .fill(Color.orange.opacity(0.15))
-                .frame(width: 76, height: 76)
-                .blur(radius: 10)
+                .fill(LinearGradient(
+                    colors: [Color(red: 1, green: 0.43, blue: 0.07),
+                             Color(red: 1, green: 0.60, blue: 0.17)],
+                    startPoint: .top, endPoint: .bottom))
+                .frame(width: 66, height: 66)
                 .allowsHitTesting(false)
-            Circle()
-                .fill(LinearGradient(colors: [Color(red: 1, green: 0.43, blue: 0.06), Color(red: 1, green: 0.58, blue: 0.13)], startPoint: .top, endPoint: .bottom))
-                .frame(width: 70, height: 70)
-                .allowsHitTesting(false)
+            // Flame has a fixed base. Only its path control points animate.
             FooterAnchoredFlame()
-                .frame(width: 47, height: 57)
+                .frame(width: 55, height: 67)
                 .allowsHitTesting(false)
-            // Keep the exact existing lock / five-second burn gesture.
+            // Invisible existing button retains the original press logic.
             BurnButton()
                 .scaleEffect(1.85)
                 .opacity(0.001)
         }
         .frame(width: 82, height: 82)
-        .offset(y: -8)
+        .offset(y: -7)
     }
 }
 
