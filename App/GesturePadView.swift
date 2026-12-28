@@ -86,6 +86,8 @@ struct GesturePad: View {
     var patternColor: Color = .green
     var showsClaimRings = true
     var patternDotScale: CGFloat = 1
+    /// Invisible lock screen only: lets the clock show a brief flash at each point reached.
+    var onCellClaimed: ((Int) -> Void)? = nil
     /// Lets the screen answer a gesture and have the pad play the answer. Returning `nil` means the pad
     /// should simply reset, which is what the lock screen wants: a refused gesture there is answered
     /// with silence, not with a red line that confirms a lock exists.
@@ -105,6 +107,7 @@ struct GesturePad: View {
 
     #if canImport(UIKit)
     private let tick = UISelectionFeedbackGenerator()
+    private let lockTick = UIImpactFeedbackGenerator(style: .heavy)
     #endif
 
     var body: some View {
@@ -126,6 +129,11 @@ struct GesturePad: View {
                     .onChanged { value in track(value.location, pad: pad, size: geo.size) }
                     .onEnded { _ in finish(size: geo.size) }
             )
+            .onAppear {
+                #if canImport(UIKit)
+                if style == .invisible { lockTick.prepare() }
+                #endif
+            }
         }
     }
 
@@ -243,9 +251,15 @@ struct GesturePad: View {
                                                       radius: GesturePadPhysics.snapRadius * patternDotScale) else { return }
         claimed.append(cell)
         rings[cell] = Date()
+        onCellClaimed?(cell)
         #if canImport(UIKit)
-        tick.selectionChanged()
-        tick.prepare()
+        if style == .invisible {
+            lockTick.impactOccurred(intensity: 1.0)
+            lockTick.prepare()
+        } else {
+            tick.selectionChanged()
+            tick.prepare()
+        }
         #endif
         // The segment that just closed is plucked: the bend is thrown to one side and a very underdamped
         // spring rings it back out through zero.
@@ -345,3 +359,4 @@ struct GesturePad: View {
         frozen = false
     }
 }
+

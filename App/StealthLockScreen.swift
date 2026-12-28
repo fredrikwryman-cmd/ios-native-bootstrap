@@ -10,6 +10,7 @@ import UIKit
 struct StealthLockScreen: View {
     @ObservedObject var lock: StealthLock = .shared
     @State private var now = Date()
+    @State private var hitTimes: [Int: Date] = [:]
 
     private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -25,12 +26,18 @@ struct StealthLockScreen: View {
                     .font(.system(size: 15, weight: .regular))
                     .foregroundStyle(.white.opacity(0.45))
             }
-            PatternFlashOverlay(lock: lock)
+            PatternFlashOverlay(lock: lock, hitTimes: hitTimes)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
-            GesturePad(style: .invisible, judge: { (_: UnlockGesture?) -> GesturePad.Verdict? in
+            GesturePad(style: .invisible, onCellClaimed: { cell in
+                let hitAt = Date()
+                hitTimes[cell] = hitAt
+                DispatchQueue.main.asyncAfter(deadline: .now() + PatternFlashTimeline.fadeDuration) {
+                    if hitTimes[cell] == hitAt { hitTimes.removeValue(forKey: cell) }
+                }
+            }, judge: { (_: UnlockGesture?) -> GesturePad.Verdict? in
                 // ETAPP 17: inget omdöme ritas här. Ett rött streck på låsskärmen vore ett svar, och
                 // ett svar berättar att det finns ett lås att svara med.
                 nil
@@ -77,10 +84,11 @@ struct StealthLockScreen: View {
 
 private struct PatternFlashOverlay: View {
     @ObservedObject var lock: StealthLock
+    let hitTimes: [Int: Date]
 
     var body: some View {
-        TimelineView(.animation(paused: !lock.isPatternFlashActive(at: lock.currentUptime()))) { _ in
-            let opacity = lock.patternFlashOpacity(at: lock.currentUptime())
+        TimelineView(.animation(paused: !lock.isPatternFlashActive(at: lock.currentUptime()) && hitTimes.isEmpty)) { timeline in
+            let exposureOpacity = lock.patternFlashOpacity(at: lock.currentUptime())
             GeometryReader { geo in
                 let side = min(geo.size.width, geo.size.height)
                 let pad = CGRect(
@@ -92,6 +100,9 @@ private struct PatternFlashOverlay: View {
                 ZStack {
                     ForEach(0..<UnlockGesture.cellCount, id: \.self) { cell in
                         let unit = GesturePadPhysics.unitPoint(forCell: cell)
+                        let age = hitTimes[cell].map { timeline.date.timeIntervalSince($0) } ?? PatternFlashTimeline.fadeDuration
+                        let remaining = max(0, 1 - max(age, 0) / PatternFlashTimeline.fadeDuration)
+                        let pointOpacity = remaining * remaining * remaining
                         let at = CGPoint(
                             x: pad.minX + unit.x * pad.width,
                             y: pad.minY + unit.y * pad.height
@@ -100,10 +111,11 @@ private struct PatternFlashOverlay: View {
                             .fill(Color.white.opacity(0.22))
                             .frame(width: GesturePadPhysics.dotSide, height: GesturePadPhysics.dotSide)
                             .position(at)
+                            .opacity(max(exposureOpacity, pointOpacity))
                     }
                 }
-                .opacity(opacity)
             }
         }
     }
 }
+
