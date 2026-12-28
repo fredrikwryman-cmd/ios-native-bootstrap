@@ -1048,34 +1048,83 @@ struct StudioRoot: View {
 
 private struct FooterAnimatedBurn: View {
     var body: some View {
-        TimelineView(.animation) { timeline in
-            let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 5) / 5 * Double.pi * 2
-            let pulse = (sin(phase) + 1) / 2
-            ZStack {
-                Circle()
-                    .fill(Color.orange.opacity(0.18 + 0.14 * pulse))
-                    .frame(width: CGFloat(94 + 9 * pulse), height: CGFloat(94 + 9 * pulse))
-                    .blur(radius: 14)
-                Circle()
-                    .fill(LinearGradient(colors: [Color(red: 1, green: 0.37 + 0.11 * pulse, blue: 0.02), Color(red: 1, green: 0.58, blue: 0.12)], startPoint: .top, endPoint: .bottom))
-                    .frame(width: 76, height: 76)
-                // The original burn control owns the tap/hold logic and accessibility.
-                BurnButton()
-                    .scaleEffect(1.42)
-                    .frame(width: 58, height: 58)
-                ForEach(0..<3, id: \.self) { index in
-                    Circle()
-                        .fill(index == 1 ? Color.yellow : Color.orange)
-                        .frame(width: index == 1 ? 3 : 2.5, height: index == 1 ? 3 : 2.5)
-                        .offset(x: CGFloat(index - 1) * 17 + CGFloat(sin(phase + Double(index))) * 4,
-                                y: -38 - CGFloat((phase / (2 * Double.pi) + Double(index) / 3).truncatingRemainder(dividingBy: 1)) * 23)
-                        .opacity(0.25 + 0.7 * (1 - (phase / (2 * Double.pi) + Double(index) / 3).truncatingRemainder(dividingBy: 1)))
-                        .allowsHitTesting(false)
-                }
-            }
-            .frame(width: 90, height: 100)
-            .offset(y: -20)
+        ZStack {
+            Circle()
+                .fill(Color.orange.opacity(0.15))
+                .frame(width: 76, height: 76)
+                .blur(radius: 10)
+                .allowsHitTesting(false)
+            Circle()
+                .fill(LinearGradient(colors: [Color(red: 1, green: 0.43, blue: 0.06), Color(red: 1, green: 0.58, blue: 0.13)], startPoint: .top, endPoint: .bottom))
+                .frame(width: 70, height: 70)
+                .allowsHitTesting(false)
+            FooterAnchoredFlame()
+                .frame(width: 47, height: 57)
+                .allowsHitTesting(false)
+            // Keep the exact existing lock / five-second burn gesture.
+            BurnButton()
+                .scaleEffect(1.85)
+                .opacity(0.001)
         }
+        .frame(width: 82, height: 82)
+        .offset(y: -8)
+    }
+}
+
+private struct FooterAnchoredFlame: View {
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 5) / 5 * 2 * Double.pi
+            ZStack {
+                FooterFlameLayer(level: 0, phase: phase)
+                    .fill(LinearGradient(colors: [Color(red: 0.89, green: 0.22, blue: 0.04), Color(red: 0.98, green: 0.38, blue: 0.04)], startPoint: .bottom, endPoint: .top))
+                FooterFlameLayer(level: 0, phase: phase)
+                    .stroke(Color(red: 0.54, green: 0.13, blue: 0.04), style: StrokeStyle(lineWidth: 3.5, lineJoin: .round))
+                FooterFlameLayer(level: 1, phase: phase)
+                    .fill(Color(red: 1, green: 0.48, blue: 0.07))
+                FooterFlameLayer(level: 2, phase: phase)
+                    .fill(LinearGradient(colors: [Color(red: 1, green: 0.68, blue: 0.12), Color(red: 1, green: 0.86, blue: 0.22)], startPoint: .top, endPoint: .bottom))
+                Path { path in
+                    path.move(to: CGPoint(x: 13, y: 49))
+                    path.addQuadCurve(to: CGPoint(x: 34, y: 49), control: CGPoint(x: 23.5, y: 54))
+                }
+                .stroke(Color(red: 1, green: 0.78, blue: 0.18), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct FooterFlameLayer: Shape {
+    let level: Int
+    let phase: Double
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        let sway = CGFloat(sin(phase + Double(level) * 1.7))
+        let ripple = CGFloat(sin(phase * 2 + Double(level) * 1.2))
+        var p = Path()
+        if level == 0 {
+            // Fixed bottom, independently moving tips and curved shoulders.
+            p.move(to: CGPoint(x: w * 0.50, y: h * 0.94))
+            p.addCurve(to: CGPoint(x: w * (0.26 + 0.025 * ripple), y: h * (0.40 + 0.025 * sway)), control1: CGPoint(x: w * 0.18, y: h * 0.88), control2: CGPoint(x: w * 0.13, y: h * 0.55))
+            p.addQuadCurve(to: CGPoint(x: w * (0.37 + 0.02 * ripple), y: h * 0.47), control: CGPoint(x: w * 0.32, y: h * 0.38))
+            p.addQuadCurve(to: CGPoint(x: w * (0.52 + 0.045 * sway), y: h * (0.08 + 0.045 * ripple)), control: CGPoint(x: w * 0.43, y: h * 0.24))
+            p.addCurve(to: CGPoint(x: w * 0.68, y: h * 0.53), control1: CGPoint(x: w * (0.72 + 0.02 * sway), y: h * 0.27), control2: CGPoint(x: w * 0.58, y: h * 0.44))
+            p.addQuadCurve(to: CGPoint(x: w * (0.78 + 0.035 * ripple), y: h * (0.37 + 0.035 * sway)), control: CGPoint(x: w * 0.75, y: h * 0.42))
+            p.addCurve(to: CGPoint(x: w * 0.50, y: h * 0.94), control1: CGPoint(x: w * 0.94, y: h * 0.74), control2: CGPoint(x: w * 0.76, y: h * 0.94))
+        } else {
+            let inner = level == 2
+            let left: CGFloat = inner ? 0.37 : 0.29
+            let right: CGFloat = inner ? 0.65 : 0.72
+            let top: CGFloat = inner ? 0.53 : 0.32
+            let bottom: CGFloat = inner ? 0.84 : 0.88
+            p.move(to: CGPoint(x: w * 0.50, y: h * bottom))
+            p.addCurve(to: CGPoint(x: w * (0.50 + 0.03 * sway), y: h * (top + 0.03 * ripple)), control1: CGPoint(x: w * left, y: h * bottom), control2: CGPoint(x: w * (left - 0.01 * ripple), y: h * 0.55))
+            p.addCurve(to: CGPoint(x: w * 0.50, y: h * bottom), control1: CGPoint(x: w * (right + 0.02 * sway), y: h * 0.53), control2: CGPoint(x: w * right, y: h * bottom))
+        }
+        p.closeSubpath()
+        return p
     }
 }
 
