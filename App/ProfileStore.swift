@@ -170,7 +170,8 @@ struct Profile: Codable, Equatable {
 /// The shipped avatar set. Missing catalog entries fall back to a drawn placeholder keyed off the same
 /// index. The 80 bundled image assets are read only for avatar tiles SwiftUI brings into view.
 enum BuiltInAvatars {
-    static let count = 80
+    static let legacyCount = 80
+    static let count = legacyCount + 36
     static func name(_ index: Int) -> String { String(format: "avatar-%02d", (index % count) + 1) }
     static func randomIndex() -> Int { Int.random(in: 0..<count) }
 
@@ -186,7 +187,7 @@ enum BuiltInAvatars {
         for byte in id.utf8 {
             acc = (acc ^ UInt32(byte)) &* 16_777_619
         }
-        return Int(acc % UInt32(count))
+        return Int(acc % UInt32(legacyCount))
     }
 }
 

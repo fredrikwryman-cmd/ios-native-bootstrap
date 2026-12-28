@@ -40,6 +40,16 @@ struct AvatarCarousel: View {
             }
             .frame(height: AvatarLens.side * AvatarLens.peakScale + 26)
 
+            HStack {
+                Button("Befintliga") { withAnimation { focused = 0 } }
+                Spacer()
+                Button("Nya porträtt · 36 →") {
+                    withAnimation { focused = BuiltInAvatars.legacyCount }
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .tint(dark ? .white : .primary)
+
             title
         }
         .onChange(of: focused) { _, now in
@@ -96,7 +106,7 @@ struct AvatarCarousel: View {
     // MARK: the caption
 
     private var title: some View {
-        Text(focused.map { "Avatar \($0 + 1)" } ?? "Avatar")
+        Text(focused.map { $0 >= BuiltInAvatars.legacyCount ? "Nya porträtt · \($0 - BuiltInAvatars.legacyCount + 1) av 36" : "Avatar \($0 + 1)" } ?? "Avatar")
             .font(.footnote.weight(.medium))
             .foregroundStyle(dark ? Color.white.opacity(0.65) : Color.secondary)
             .id(focused ?? -1)
