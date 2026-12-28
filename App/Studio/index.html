@@ -607,7 +607,7 @@ body>.toolbar,.hint,.stage::before{display:none!important}
 .composer[data-has-text="true"] .note-toggle::before{background:#F7DCE8}
 .composer[data-has-text="true"] .note-toggle svg{color:#963656!important}
 </style>
-<style> #burnBtn .animated-flame{width:26px;height:30px;display:block;overflow:visible} #burnBtn .flame-sway{transform-origin:50% 85%;animation:burnFlameSway 5s ease-in-out infinite} @keyframes burnFlameSway{0%,100%{transform:rotate(0deg) scaleX(1)}25%{transform:rotate(3deg) scaleX(.96)}50%{transform:rotate(-2deg) scaleX(1.03)}75%{transform:rotate(2deg) scaleX(.98)}} @media(prefers-reduced-motion:reduce){#burnBtn .flame-sway{animation:none}} </style>
+<style> #burnBtn .animated-flame{width:26px;height:30px;display:block;overflow:visible} #burnBtn .flame-sway{transform-box:fill-box;transform-origin:50% 85%;animation:burnFlameSway 5s ease-in-out infinite} @keyframes burnFlameSway{0%,100%{transform:rotate(0deg) scaleX(1)}25%{transform:rotate(3deg) scaleX(.96)}50%{transform:rotate(-2deg) scaleX(1.03)}75%{transform:rotate(2deg) scaleX(.98)}} @media(prefers-reduced-motion:reduce){#burnBtn .flame-sway{animation:none}} </style>
 </head>
 <body data-theme="light">
 <header class="toolbar">

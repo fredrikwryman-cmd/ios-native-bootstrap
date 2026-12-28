@@ -264,7 +264,6 @@ struct BurnButton: View {
 
     var body: some View {
         ZStack {
-            Circle().fill(Color.red.opacity(controller.isHolding ? 0.28 : 0.14))
             AnimatedFlameView().frame(width: 28, height: 32)
         }
         .frame(width: 36, height: 36)
