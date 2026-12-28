@@ -1000,13 +1000,23 @@ struct StudioRoot: View {
     }
 
     private var tabs: some View {
-        TabView(selection: $selectedTab) {
-            ChatsTabView(bridge: bridge, store: store, selectedTab: $selectedTab, chatIsOpen: $chatIsOpen).tabItem { Label("Chattar", systemImage: "bubble.left.and.bubble.right") }.tag(Tab.chats)
-            NotesTabView(inbox: dropInbox).tabItem { Label("Anteckningar", systemImage: "lock.doc") }.tag(Tab.notes)
-            IdentitySheetView(identity: .shared, store: store, embedded: true).tabItem { Label("Identitet", systemImage: "person.badge.key") }.tag(Tab.identity)
-            SettingsView(bridge: bridge).tabItem { Label("Inställningar", systemImage: "gearshape") }.tag(Tab.settings)
+        // ZStack-växling i stället för TabView: den anpassade pill-footern är den enda
+        // flikenavigeringen, och en system-TabBar får därmed aldrig återkomma bakom
+        // eller under pillen på pushade underlägg.
+        ZStack {
+            switch selectedTab {
+            case .chats: ChatsTabView(bridge: bridge, store: store, selectedTab: $selectedTab, chatIsOpen: $chatIsOpen)
+            case .notes: NotesTabView(inbox: dropInbox)
+            case .identity: IdentitySheetView(identity: .shared, store: store, embedded: true)
+            case .settings: SettingsView(bridge: bridge)
+            }
         }
-        .toolbar(.hidden, for: .tabBar)
+        // Gemensam platsreservation ovanför den flytande pillen, så att samtliga
+        // skärmars nederkant (kort, knappar, sista listrad) hamnar ovanför pillen
+        // och scrollande innehåll kan scrollas helt i dag.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Color.clear.frame(height: 120)
+        }
         .overlay(alignment: .bottom) {
             if !chatIsOpen {
                 HStack(spacing: 0) {
