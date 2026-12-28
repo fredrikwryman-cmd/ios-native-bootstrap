@@ -264,7 +264,7 @@ struct BurnButton: View {
 
     var body: some View {
         ZStack {
-            AnimatedFlameView().frame(width: 28, height: 32)
+            AnimatedFlameView().frame(width: 36.4, height: 41.6)
         }
         .frame(width: 36, height: 36)
         .scaleEffect(controller.isHolding ? 0.92 : 1)
@@ -402,6 +402,9 @@ struct AnimatedFlameView: View {
                 AnimatedFlameGlow(a: a).stroke(Color(red: 1, green: 0.72 + 0.15 * shift, blue: 0.23), style: StrokeStyle(lineWidth: 3, lineCap: .round))
                 AnimatedFlameMotion(a: a, b: b).stroke(Color(red: 0.72, green: 0.20, blue: 0.05), style: StrokeStyle(lineWidth: 2, lineCap: .round))
             }
+            .rotationEffect(.degrees(4.5 * a), anchor: .bottom)
+            .scaleEffect(x: 1 + 0.045 * b, y: 1 + 0.025 * a, anchor: .bottom)
+            .offset(x: 1.2 * a, y: -1.0 * b)
         }
         .accessibilityHidden(true)
     }

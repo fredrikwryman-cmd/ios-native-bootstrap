@@ -93,9 +93,7 @@ struct OnboardingView: View {
 
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     if duress {
-                        Image(systemName: "flame.fill")
-                            .font(.system(size: 34, weight: .bold))
-                            .foregroundStyle(accent)
+                        AnimatedFlameView().frame(width: 44.2, height: 52)
                             .accessibilityHidden(true)
                     }
                     Text(duress ? "Burn Pin" : "Pinmönster")
