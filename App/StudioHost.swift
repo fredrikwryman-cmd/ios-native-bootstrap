@@ -1193,6 +1193,7 @@ struct ChatsTabView: View {
                                     store.selectedContactID = contact.id
                                     bridge.pushIdentityState()
                                     activeChatContact = contact
+                                    chatIsOpen = true
                                     showChat = true
                                 } label: {
                                     HStack(spacing: 12) {
@@ -1242,7 +1243,12 @@ struct ChatsTabView: View {
             }
             .navigationDestination(isPresented: $showChat) {
                 if let contact = activeChatContact {
-                    StudioChatScreen(bridge: bridge, contact: contact, onClose: { showChat = false })
+                    StudioChatScreen(bridge: bridge, contact: contact, onClose: {
+                        showChat = false
+                        chatIsOpen = false
+                    })
+                    .onAppear { chatIsOpen = true }
+                    .onDisappear { chatIsOpen = false }
                 }
             }
             .onChange(of: showChat) { _, isOpen in chatIsOpen = isOpen }
@@ -1377,6 +1383,7 @@ struct ChatsTabView: View {
             store.selectedContactID = contact.id
             bridge.pushIdentityState()
             activeChatContact = contact
+            chatIsOpen = true
             showChat = true
         }
     }
