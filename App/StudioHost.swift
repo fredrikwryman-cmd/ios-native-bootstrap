@@ -1297,6 +1297,8 @@ struct ChatsTabView: View {
     @Binding var chatIsOpen: Bool
     @State private var activeChatContact: TrustedContact?
     @State private var showChat = false
+    @State private var selectedDummy: DeckTestContact?
+    @State private var showDummyChat = false
 
     private let ink = Color(red: 0.10, green: 0.09, blue: 0.13)
     private let lime = Color(red: 0.76, green: 0.99, blue: 0.16)
@@ -1304,59 +1306,26 @@ struct ChatsTabView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if store.contacts.isEmpty {
-                    firstContact
-                } else {
-                    List {
-                        ForEach(store.contacts) { contact in
-                            HStack(spacing: 12) {
-                                Button {
-                                    store.selectedContactID = contact.id
-                                    bridge.pushIdentityState()
-                                    activeChatContact = contact
-                                    chatIsOpen = true
-                                    showChat = true
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        AvatarView(avatar: .builtIn(BuiltInAvatars.index(forID: contact.id)), initial: contact.name, side: 40, testPortrait: contact.isSelfTest == true)
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(contact.name).font(.headline).foregroundStyle(.primary)
-                                            Text(contact.verified ? "Verifierad kontakt · E2EE" : "Overifierad · E2EE")
-                                                .font(.caption)
-                                                .foregroundStyle(contact.verified ? .green : .secondary)
-                                        }
-                                        Spacer()
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                NavigationLink { ContactCardView(contactID: contact.id) } label: {
-                                    Image(systemName: "info.circle").font(.body).foregroundStyle(.green)
-                                }
-                                .frame(width: 44, height: 44)
-                                .accessibilityLabel("Kontaktkort för \(contact.name)")
-                            }
-                            .padding(.vertical, 4)
-                        }
-                        .onDelete { offsets in
-                            let ids = offsets.map { store.contacts[$0].id }
-                            if let cur = activeChatContact?.id, ids.contains(cur) {
-                                showChat = false
-                                activeChatContact = nil
-                            }
-                            ids.forEach { store.removeContact(id: $0) }
-                        }
-                    }
-                }
-            }
-            .navigationTitle(store.contacts.isEmpty ? "" : "Chattar")
+            ChatContactDeckView(
+                onStartChat: { contact in
+                    selectedDummy = contact
+                    chatIsOpen = true
+                    showDummyChat = true
+                },
+                onAddContact: { bridge.showIdentitySheet = true },
+                onBack: {}
+            )
+            .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(store.contacts.isEmpty ? .hidden : .visible, for: .navigationBar)
-            .toolbar {
-                if !store.contacts.isEmpty {
-                    ToolbarItem(placement: .topBarLeading) { Button { bridge.showIdentitySheet = true } label: { Label("Lägg till kontakt", systemImage: "plus") } }
-
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(isPresented: $showDummyChat) {
+                if let contact = selectedDummy {
+                    DeckChatView(contact: contact, onClose: {
+                        showDummyChat = false
+                        chatIsOpen = false
+                    })
+                    .onAppear { chatIsOpen = true }
+                    .onDisappear { chatIsOpen = false }
                 }
             }
             .navigationDestination(isPresented: $showChat) {
@@ -1440,14 +1409,6 @@ struct ChatsTabView: View {
                         .background(lime, in: Capsule())
                 }
 
-                Button(action: createSelfTestContact) {
-                    Label("Prova med en självtestkontakt", systemImage: "checkmark.shield")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Color(red: 0.43, green: 0.42, blue: 0.46))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: compact ? 36 : 42)
-                }
-                .padding(.top, compact ? 3 : 5)
 
             }
             .padding(.horizontal, 22)
@@ -1477,23 +1438,6 @@ struct ChatsTabView: View {
         .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
     }
 
-    private func createSelfTestContact() {
-        let demoPeer = IdentityManager(ephemeral: true)
-        IdentityManager.selfTestPeer = demoPeer
-        demoPeer.updateDisplayName("Mudvayne")
-        if let loop = RelayQueue.create(),
-           case .success(let contact) = store.importContact(
-                from: demoPeer.inviteCode(inboxQueue: loop),
-                loopback: true,
-                selfTestPeer: demoPeer
-           ) {
-            store.selectedContactID = contact.id
-            bridge.pushIdentityState()
-            activeChatContact = contact
-            chatIsOpen = true
-            showChat = true
-        }
-    }
 }
 
 private struct FirstContactEnvelope: View {
