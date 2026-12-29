@@ -1452,7 +1452,7 @@ struct ChatsTabView: View {
             }
             .padding(.horizontal, 22)
             .padding(.top, compact ? 2 : 8)
-            .padding(.bottom, 4)
+            .padding(.bottom, 124)
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
             .background(paper.ignoresSafeArea())
             .toolbar(.hidden, for: .tabBar)
