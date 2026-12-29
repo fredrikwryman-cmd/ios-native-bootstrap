@@ -166,7 +166,7 @@ struct IdentitySheetView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 20)
-                .padding(.bottom, 24)
+                .padding(.bottom, 150)
             }
             .background(Color(red: 0.98, green: 0.97, blue: 0.99).ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)

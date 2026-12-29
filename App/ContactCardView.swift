@@ -27,8 +27,18 @@ struct ContactCardView: View {
         }
         .navigationTitle("Kontaktkort")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) { BurnButton() }
+            if !presentedAsSheet {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: {
+                        Label("Tillbaka", systemImage: "chevron.left")
+                            .font(.system(size: 17, weight: .semibold))
+                    }
+                    .accessibilityLabel("Tillbaka")
+                }
+            }
             if presentedAsSheet { ToolbarItem(placement: .topBarTrailing) { Button("Klar") { dismiss() } } }
         }
     }

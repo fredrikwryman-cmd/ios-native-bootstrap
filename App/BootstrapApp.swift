@@ -348,7 +348,7 @@ struct NotesTabView: View {
             }
             .padding(.horizontal, 18)
             .padding(.top, 14)
-            .padding(.bottom, 24)
+            .padding(.bottom, 150)
         }
     }
 

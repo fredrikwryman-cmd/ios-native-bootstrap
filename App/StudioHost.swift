@@ -1011,12 +1011,7 @@ struct StudioRoot: View {
             case .settings: SettingsView(bridge: bridge)
             }
         }
-        // Gemensam platsreservation ovanför den flytande pillen, så att samtliga
-        // skärmars nederkant (kort, knappar, sista listrad) hamnar ovanför pillen
-        // och scrollande innehåll kan scrollas helt i dag.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            Color.clear.frame(height: 120)
-        }
+        // The pill floats independently; each screen handles its own bottom clearance.
         .overlay(alignment: .bottom) {
             if !chatIsOpen {
                 HStack(spacing: 0) {
@@ -1458,7 +1453,7 @@ struct ChatsTabView: View {
             .padding(.horizontal, 22)
             .padding(.top, compact ? 2 : 8)
             .padding(.bottom, 4)
-            .frame(width: geometry.size.width, height: max(0, geometry.size.height - 108), alignment: .top)
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
             .background(paper.ignoresSafeArea())
             .toolbar(.hidden, for: .tabBar)
             .preferredColorScheme(.light)

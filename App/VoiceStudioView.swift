@@ -48,13 +48,23 @@ struct VoiceStudioView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
             }
-            .padding(.horizontal, 16).padding(.vertical, 12)
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, presentedAsSheet ? 12 : 132)
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("Röstskyddsstudio")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) { BurnButton() }
+            if !presentedAsSheet {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: {
+                        Label("Tillbaka", systemImage: "chevron.left")
+                            .font(.system(size: 17, weight: .semibold))
+                    }
+                    .accessibilityLabel("Tillbaka")
+                }
+            }
             if presentedAsSheet { ToolbarItem(placement: .topBarTrailing) { Button("Klar") { dismiss() } } }
         }
         // Only one capture pipeline may hold the audio session, so the chat's is emptied on the way in.

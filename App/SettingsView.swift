@@ -97,10 +97,11 @@ struct SettingsDetailsView: View {
     private var header: some View {
         HStack {
             Button { dismiss() } label: {
-                Label("RABBITNOTES", systemImage: "hare")
-                    .font(.system(size: 19, weight: .black, design: .rounded))
+                Label("Tillbaka", systemImage: "chevron.left")
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(ink)
             }
+            .accessibilityLabel("Tillbaka")
             Spacer()
             BurnButton()
         }
@@ -483,7 +484,7 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 20)
-                .padding(.bottom, 24)
+                .padding(.bottom, 150)
             }
             .background(canvas.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
