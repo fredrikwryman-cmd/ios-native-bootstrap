@@ -392,10 +392,8 @@ struct SettingsView: View {
                     }
                     .padding(.bottom, 8)
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("INSTÄLLNINGAR").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(.secondary)
-                        Text("SÄKERHET").font(.system(size: 42, weight: .black, design: .rounded)).foregroundStyle(ink)
-                    }
+                    Text("SÄKERHET").font(.system(size: 42, weight: .black, design: .rounded)).foregroundStyle(ink)
+                        .frame(maxWidth: .infinity, alignment: .center)
 
                     VStack(alignment: .leading, spacing: 19) {
                         Label("NYCKELUTBYTE", systemImage: "checkmark.shield")
