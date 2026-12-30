@@ -290,15 +290,26 @@ assert.ok(/reader\s*=\s*StudioReaderRoute\(id: id, url: url, generation: note\.g
 assert.ok(!html.includes('Innehållet visas i den skyddade läsaren'), 'no placeholder countdown after opening');
 assert.ok(read('App/StealthLock.swift').includes('#else\n    static let enabled = false'), 'DevUnlock is disabled in Release builds');
 
-// Settings retains the avatar editor and carousel, while its optional name field moves to the existing
-// Identity tab. The selected tile remains clear without the former camera-frame corners.
-assert.ok(settingsSwift.includes('ProfileEditor(profiles: profiles, alias: $alias, showsAlias: false, showsPortrait: false, showsAvatarActions: false)'),
-  'Settings keeps the avatar editor while hiding the name field there');
-assert.ok(identityViewSwift.includes('TextField("Visningsnamn (valfritt)", text: $profileAlias)'),
-  'profile name editing lives in the existing Identity view');
+// The Settings/Identity redesign (96c50b0, bf0b922, ac09b85) deliberately moved the
+// carousel to SettingsDetailsView, uses the device codename in Identity, and shows
+// successful gesture changes inline. Verify those real interactions, not the retired layout.
+const avatarCarouselSwift = read('App/AvatarCarousel.swift');
+assert.ok(settingsSwift.includes('NavigationLink { SettingsDetailsView(bridge: bridge) }') &&
+  settingsSwift.includes('AvatarCarousel(profiles: profiles)'),
+  'the settings tab leads to the profile details and avatar editor');
+assert.ok(!settingsSwift.includes('TextField(') && !settingsSwift.includes('showsAlias: true'),
+  'Settings does not expose a name-editing field');
+assert.ok(avatarCarouselSwift.includes('profiles.setAvatar(.builtIn(now))'),
+  'selecting an avatar persists the selected built-in portrait');
+assert.ok(identityViewSwift.includes('TextField("Kodnamn", text: $aliasDraft)') &&
+  identityViewSwift.includes('identity.updateDisplayName(aliasDraft)') &&
+  identityViewSwift.includes('aliasDraft = identity.displayName'),
+  'the device codename can be edited, saved and restored on the Identity screen');
 assert.ok(profileEditorSwift.includes('.buttonBorderShape(.capsule)'), 'profile actions use capsule buttons');
-assert.ok(!read('App/AvatarCarousel.swift').includes('BracketCorner'), 'avatar focus frame is removed');
-assert.ok(settingsSwift.includes('.safeAreaInset(edge: .bottom)'), 'settings confirmation uses a bottom toast area');
+assert.ok(!avatarCarouselSwift.includes('BracketCorner'), 'avatar focus frame is removed');
+assert.ok(/GestureChangeView\(kind: kind\)\s*\{\s*banner\s*=/.test(settingsSwift) &&
+  /if let banner\s*\{\s*Text\(banner\)/.test(settingsSwift),
+  'a successful gesture change still displays a confirmation in Settings');
 
 const voiceStudio = read('App/VoiceStudioView.swift');
 const voiceWidget = read('App/VoiceMemoWidget.swift');
@@ -634,7 +645,9 @@ geometryContext.inlineNoteID = null; frameMessage = null;
 geometryContext.reportInlineNoteFrame(); assert.equal(frameMessage, null);
 assert.ok(swift.includes('if notice == .screenshot && contact.isSelfTest == true { return true }'));
 assert.ok(!swift.includes('"own": true, "undelivered": true'), 'failed sends cannot create a duplicate screenshot row');
-assert.ok(identityViewSwift.includes('AvatarView(avatar: profiles.profile.avatar'));
+assert.ok(identityViewSwift.includes('Text(identity.ownFingerprint)') &&
+  identityViewSwift.includes('identity.inviteURL(inboxQueue: queue)'),
+  'the redesigned Identity view still displays the device fingerprint and invitation');
 assert.ok(profileEditorSwift.includes('if showsPortrait {'));
 const nativeReader = read('App/NativeNoteReader.swift');
 assert.ok(nativeReader.includes('plaintext = ""') && nativeReader.includes('.onDisappear { invalidate() }'));
@@ -705,11 +718,20 @@ assert.ok(nativeReader.includes('if inline && !protectedNote { open() }'));
   assert.equal(noteButton.innerHTML,'LOCK');
   for (const mode of ['note','text']) {
     ctx.setMode(mode);
-    msg.value=' '; ctx.syncComposerButtons(); // first character, not the trimmed value
+    // 5f619f4 explicitly changed the composer to treat whitespace-only input as empty.
+    msg.value=' '; ctx.syncComposerButtons();
+    assert.equal(composer.dataset.hasText,'false');
+    assert.equal(mic.innerHTML,'MIC'); assert.equal(noteButton.innerHTML,'LOCK');
+    const before = submitted;
+    msg.value=' a '; ctx.syncComposerButtons();
+    assert.equal(composer.dataset.hasText,'true');
     assert.equal(mic.innerHTML,'PLUS'); assert.equal(noteButton.innerHTML,'SEND');
+    assert.equal(noteButton.attributes['aria-label'], mode === 'note' ? 'Kryptera och skicka' : 'Skicka');
     noteButton.handlers.click();
+    assert.equal(submitted,before+1);
     assert.equal(ctx.mode,mode);
     msg.value=''; ctx.syncComposerButtons();
+    assert.equal(composer.dataset.hasText,'false');
     assert.equal(mic.innerHTML,'MIC'); assert.equal(noteButton.innerHTML,'LOCK');
   }
   assert.equal(submitted,2);

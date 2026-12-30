@@ -20,7 +20,8 @@ assert 'width:48px!important;height:48px!important' in capsule
 assert 'background:#F9E5E5!important' in capsule
 assert 'padding:11.5px 11px!important' in capsule
 assert 'font-size:16px!important' in capsule
-assert 'msg.value.length > 0' in s
+# The composer redesign treats whitespace-only input as empty (5f619f4).
+assert 'msg.value.trim().length > 0' in s
 assert 'window.rabbitNativeKeyboard' in s
 assert 'maximum-scale' not in s and 'user-scalable=no' not in s
 host = pathlib.Path("App/StudioHost.swift").read_text(encoding="utf-8")
