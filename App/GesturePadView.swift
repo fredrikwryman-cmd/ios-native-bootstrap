@@ -86,14 +86,20 @@ struct GesturePad: View {
     var patternColor: Color = .green
     var showsClaimRings = true
     var patternDotScale: CGFloat = 1
-    /// Invisible lock screen only: lets the clock show a brief flash at each point reached.
+    /// Optional feedback for existing consumers. Raw visual callbacks do not receive cell indices.
     var onCellClaimed: ((Int) -> Void)? = nil
+    var onTouchBegan: ((CGPoint) -> Void)? = nil
+    var onTouchMoved: ((CGPoint) -> Void)? = nil
+    var onTouchEnded: (() -> Void)? = nil
+    var onTouchCancelled: (() -> Void)? = nil
     /// Lets the screen answer a gesture and have the pad play the answer. Returning `nil` means the pad
     /// should simply reset, which is what the lock screen wants: a refused gesture there is answered
     /// with silence, not with a red line that confirms a lock exists.
     var judge: ((UnlockGesture?) -> Verdict?)? = nil
     var onComplete: (UnlockGesture?) -> Void
 
+    @GestureState private var dragActive = false
+    @State private var reportingTouch = false
     @State private var claimed: [Int] = []
     @State private var finger: CGPoint?
     @State private var bends: [Int: CGFloat] = [:]
@@ -126,9 +132,37 @@ struct GesturePad: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { value in track(value.location, pad: pad, size: geo.size) }
-                    .onEnded { _ in finish(size: geo.size) }
+                    .updating($dragActive) { _, active, _ in active = true }
+                    .onChanged { value in
+                        // Raw local coordinates, before any pad translation or snapping.
+                        if !reportingTouch {
+                            reportingTouch = true
+                            onTouchBegan?(value.startLocation)
+                        }
+                        onTouchMoved?(value.location)
+                        track(value.location, pad: pad, size: geo.size)
+                    }
+                    .onEnded { _ in
+                        if reportingTouch {
+                            reportingTouch = false
+                            onTouchEnded?()
+                        }
+                        finish(size: geo.size)
+                    }
             )
+            .onChange(of: dragActive) { _, active in
+                // GestureState is reset by SwiftUI even when a drag is cancelled.
+                if !active && reportingTouch {
+                    reportingTouch = false
+                    onTouchCancelled?()
+                }
+            }
+            .onDisappear {
+                if reportingTouch {
+                    reportingTouch = false
+                    onTouchCancelled?()
+                }
+            }
             .onAppear {
                 #if canImport(UIKit)
                 if style == .invisible { lockTick.prepare() }

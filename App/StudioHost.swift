@@ -956,11 +956,15 @@ struct StudioRoot: View {
 
     var body: some View {
         ZStack {
-            if lock.onboardingCompleted {
-                tabs
-            } else {
-                OnboardingView()
+            Group {
+                if lock.onboardingCompleted {
+                    tabs
+                } else {
+                    OnboardingView()
+                }
             }
+            .allowsHitTesting(!lock.isLocked)
+            .accessibilityHidden(lock.isLocked)
             if blocked { Color.black.ignoresSafeArea(); Text("Skärminspelning blockerad").foregroundColor(.white).font(.headline) }
             // The cover goes above everything the app draws, including the capture block, and is the
             // only thing on screen while the lock is closed.
@@ -983,10 +987,14 @@ struct StudioRoot: View {
             if phase != .active { bridge.readerDismissed(); bridge.purgeAllAudio(); bridge.suspendTorTransport() } else if !lock.isLocked { bridge.startTorTransport() }
         }
         .task { if !lock.isLocked && lock.onboardingCompleted { bridge.startTorTransport() } }
-        .sheet(isPresented: $bridge.showIdentitySheet, onDismiss: { bridge.pushIdentityState() }) { IdentitySheetView(identity: .shared, store: store) }
+        .sheet(isPresented: Binding(get: { !lock.isLocked && bridge.showIdentitySheet },
+                                    set: { bridge.showIdentitySheet = $0 }),
+               onDismiss: { bridge.pushIdentityState() }) { IdentitySheetView(identity: .shared, store: store) }
 
-        .sheet(item: $bridge.contactCard) { route in NavigationStack { ContactCardView(contactID: route.id, presentedAsSheet: true) } }
-        .sheet(isPresented: $bridge.showVoiceStudio) { NavigationStack { VoiceStudioView(bridge: bridge, presentedAsSheet: true) } }
+        .sheet(item: Binding(get: { lock.isLocked ? nil : bridge.contactCard },
+                             set: { bridge.contactCard = $0 })) { route in NavigationStack { ContactCardView(contactID: route.id, presentedAsSheet: true) } }
+        .sheet(isPresented: Binding(get: { !lock.isLocked && bridge.showVoiceStudio },
+                                    set: { bridge.showVoiceStudio = $0 })) { NavigationStack { VoiceStudioView(bridge: bridge, presentedAsSheet: true) } }
         // ETAPP 16: temat läggs på hela trädet, låsskärmen och överläggen inräknade. nil betyder "följ
         // iOS", vilket är precis vad preferredColorScheme gör utan ett värde.
         .preferredColorScheme(colorScheme)
@@ -1179,6 +1187,12 @@ private struct FooterFlameLayer: Shape {
         bridge.refreshCoverDestination()
 
         lock.onLock {
+            // Close only presentation layers that could otherwise sit above the stealth lock.
+            bridge.showIdentitySheet = false
+            bridge.contactCard = nil
+            bridge.showVoiceStudio = false
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                            to: nil, from: nil, for: nil)
             // ETAPP 15: silence first. A locked phone that keeps talking to a relay is itself a signal,
             // and the circuit is about to go down under it anyway.
             CoverTrafficController.shared.setUnlocked(false)
